@@ -1,0 +1,4 @@
+fastapi>=0.110
+uvicorn[standard]>=0.29
+qrcode>=7.4
+openpyxl>=3.1

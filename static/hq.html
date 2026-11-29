@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0f3d2e">
+<title>HQ</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/css/base.css?v=2">
+<link rel="stylesheet" href="/static/css/hq.css?v=2">
+<style>
+  /* Laptop layout: tabs in the header, the matchday view in three columns that scroll on their own. */
+  :root { --top: 64px; }
+  html, body { height: 100%; }
+  .hq-top { height: var(--top); padding: 0 1.4rem; gap: 2rem; justify-content: flex-start; }
+  .hq-top h1 { font-size: 1.9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 32vw; }
+  nav.tabs { display: flex; gap: 0.2rem; height: 100%; }
+  nav.tabs button { background: none; border: 0; padding: 0 1rem; color: var(--moss); font-weight: 600; cursor: pointer;
+    border-bottom: 3px solid transparent; border-top: 3px solid transparent; font-size: 1rem; }
+  nav.tabs button:hover { color: var(--chalk); }
+  nav.tabs button[aria-current="page"] { color: var(--chalk); border-bottom-color: var(--yellow); }
+  .top-links { margin-left: auto; display: flex; gap: 1.2rem; align-items: center; }
+  .top-links a { color: var(--moss); text-decoration: none; font-weight: 600; }
+  .top-links a:hover { color: var(--chalk); }
+
+  main { padding: 1.2rem 1.4rem 2rem; display: grid; gap: 1.6rem; align-content: start; }
+  main.matchday { height: calc(100vh - var(--top)); padding: 0; gap: 0;
+    grid-template-columns: minmax(400px, 1.15fr) minmax(360px, 1fr) minmax(320px, 0.9fr); }
+  main.matchday > .col { overflow-y: auto; padding: 1.2rem 1.4rem 2rem; display: grid; gap: 1.4rem; align-content: start; }
+  main.matchday > .col + .col { border-left: 1px solid var(--line); }
+  .col-title { font-size: 1.05rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--moss); font-family: var(--body); font-weight: 600; margin: 0; }
+  .mh .n { font-size: 2rem; }
+  .mh .sc { font-size: 4rem; }
+  .goal-btn { min-height: 76px; font-size: 1.7rem; }
+  .fx-open { padding-left: 2.5rem; }
+
+  /* standings column */
+  table.mini { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  table.mini th, table.mini td { padding: 0.4rem 0.35rem; text-align: right; white-space: nowrap; }
+  table.mini th { color: var(--moss); font-weight: 600; font-size: 0.8rem; border-bottom: 1px solid var(--line-strong); }
+  table.mini td { border-bottom: 1px solid var(--line); }
+  table.mini .t { text-align: left; width: 100%; }
+  table.mini td.t { display: flex; gap: 0.5rem; align-items: center; max-width: 0; min-width: 9rem; }
+  table.mini td.t span { overflow: hidden; text-overflow: ellipsis; }
+  table.mini .pts { font-weight: 700; }
+  table.mini tr.q td:first-child { box-shadow: inset 3px 0 0 var(--yellow); }
+  table.mini tr.playing td { background: var(--wash); }
+  .legend { color: var(--moss); font-size: 0.85rem; margin-top: 0.4rem; }
+  .ko-round h3 { margin-top: 0.6rem; }
+  .ko-tie { display: grid; grid-template-columns: 1fr auto; gap: 0.2rem 0.6rem; padding: 0.45rem 0; border-bottom: 1px solid var(--line); }
+  .ko-tie .tm { display: flex; gap: 0.5rem; align-items: center; min-width: 0; }
+  .ko-tie .tm span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ko-tie .g { font-family: var(--display); font-weight: 900; font-size: 1.15rem; text-align: right; }
+  .ko-tie .win { font-weight: 600; }
+  .ko-tie .lose, .ko-tie .tbd { color: var(--moss); }
+  .ko-tie small { grid-column: 1 / -1; color: var(--moss); font-size: 0.8rem; }
+
+  /* teams and share: side by side on a wide screen */
+  main.view-teams { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: start; column-gap: 2.4rem; max-width: 1280px; margin: 0 auto; }
+  main.view-teams > section:first-child { grid-row: span 2; }
+  main.view-share { max-width: 1280px; margin: 0 auto; }
+  main.view-share .shares { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 0 2rem; }
+
+  @media (max-width: 1180px) {
+    main.matchday { grid-template-columns: minmax(380px, 1fr) minmax(340px, 1fr); }
+    main.matchday > .col.standings { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--line); }
+    main.matchday { height: auto; }
+    main.matchday > .col { overflow: visible; }
+  }
+  @media (max-width: 760px) {
+    main.matchday, main.view-teams { grid-template-columns: 1fr; }
+    main.matchday > .col + .col { border-left: 0; border-top: 1px solid var(--line); }
+    .hq-top { gap: 1rem; padding: 0 0.8rem; overflow-x: auto; }
+    .top-links { display: none; }
+  }
+</style>
+</head>
+<body data-layout="desk">
+  <header class="hq-top">
+    <h1 id="t-name">FIFA HQ</h1>
+    <nav class="tabs" id="tabs" aria-label="Sections">
+      <button data-tab="match">Matchday</button>
+      <button data-tab="teams">Teams and format</button>
+      <button data-tab="share">Share</button>
+    </nav>
+    <span class="top-links">
+      <a href="/screen" target="_blank" rel="noopener">Big screen</a>
+      <a href="/highlights" target="_blank" rel="noopener">Highlights</a>
+      <a href="/archive" target="_blank" rel="noopener">Archive</a>
+      <span class="conn" id="conn" title="Live connection"></span>
+    </span>
+  </header>
+  <main id="view"></main>
+
+  <dialog id="sheet">
+    <form method="dialog" id="sheet-form" class="stack">
+      <h2 id="sheet-title" style="font-size:1.6rem">Add event</h2>
+      <div class="seg" id="sheet-side"></div>
+      <div class="seg" id="sheet-type">
+        <label><input type="radio" name="type" value="goal" checked><span class="ico ico-goal"></span>Goal</label>
+        <label><input type="radio" name="type" value="yellow"><span class="ico ico-yellow"></span>Yellow</label>
+        <label><input type="radio" name="type" value="red"><span class="ico ico-red"></span>Red</label>
+      </div>
+      <label class="field">Player (optional)
+        <input name="player" list="players" autocomplete="off" maxlength="40" placeholder="e.g. Bellingham">
+      </label>
+      <label class="field">Minute (optional)
+        <input name="minute" type="number" inputmode="numeric" min="0" max="130">
+      </label>
+      <datalist id="players"></datalist>
+      <div class="grid2">
+        <button class="btn btn-primary" value="save" id="sheet-save">Save</button>
+        <button class="btn" value="cancel" formnovalidate style="order:-1">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="gate hidden" id="gate">
+    <form id="gate-form">
+      <h1>HQ</h1>
+      <p class="muted">Enter the PIN shown in the terminal window.</p>
+      <input id="gate-pin" type="password" inputmode="numeric" autocomplete="off" maxlength="12" aria-label="PIN" required>
+      <button class="btn btn-primary btn-block">Unlock</button>
+    </form>
+  </div>
+
+  <script src="/static/js/common.js?v=2"></script>
+  <script src="/static/js/hq.js?v=4"></script>
+</body>
+</html>

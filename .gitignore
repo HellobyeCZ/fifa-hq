@@ -1,0 +1,9 @@
+.venv/
+data/
+__pycache__/
+
+# local only
+_testFootage/
+.superpowers/
+.claude/
+.DS_Store

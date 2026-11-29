@@ -1,0 +1,51 @@
+OK 202306  202306_ANDEL_TOURNAMENT.xlsx
+OK 202308  202308_ANDEL_TOURNAMENT.xlsx
+    name: 'Martin2' -> 'Martin'
+    scorers: 'Martin2' -> 'Martin'
+    scorers: totals only
+OK 202312  202312_ANDEL_TOURNAMENT.xlsx
+    name: 'Martin2' -> 'Martin'
+    scorers: 'Martin2' -> 'Martin'
+    scorers: totals only
+OK 202404  202404_ANDEL_TOURNAMENT.xlsx
+    name: 'Martin2' -> 'Martin'
+    dropped unplayed 5th place: Jakub2&Marco2 v Tadeas&Nina
+    scorers: 'Martin2' -> 'Martin'
+    scorers: Vojta&Emiliano per-game goals don't add up to their scores, totals only
+    scorers: Jakub2&Marco2 per-game goals don't add up to their scores, totals only
+    scorers: Martin2&Akshay per-game goals don't add up to their scores, totals only
+    reds: 'Martin2' -> 'Martin'
+OK 202408  202408_ANDEL_TOURNAMENT.xlsx
+OK 202412  202412_ANDEL_TOURNAMENT.xlsx
+    name: 'Martin2' -> 'Martin'
+    dropped unplayed 5th place: Emiliano&Martin2 v Marcos&Kristian
+    scorers: 'Martin2' -> 'Martin'
+    scorers: Tadeas&Jan per-game goals don't add up to their scores, totals only
+    scorers: Alex&Richard per-game goals don't add up to their scores, totals only
+    scorers: Vojta&Marco per-game goals don't add up to their scores, totals only
+    scorers: Emiliano&Martin2 per-game goals don't add up to their scores, totals only
+    scorers: Jakub2&Marco2 per-game goals don't add up to their scores, totals only
+    scorers: Jakub1&Sebastian per-game goals don't add up to their scores, totals only
+    reds: 'Martin2' -> 'Martin'
+OK 202505  202505_ANDEL_TOURNAMENT.xlsx
+    scorers: 'Jakub' -> 'Jakub2'
+    scorers: Kristian&Alex per-game goals don't add up to their scores, totals only
+    scorers: Jan&Marco2 per-game goals don't add up to their scores, totals only
+    scorers: Adam&Richard per-game goals don't add up to their scores, totals only
+    scorers: Martin&Marco per-game goals don't add up to their scores, totals only
+    scorers: Jakub2&Anastasia per-game goals don't add up to their scores, totals only
+OK 202508  202508_ANDEL_TOURNAMENT.xlsx
+    name: 'Marco1' -> 'Marco'
+    scorers: 'Jakub 2' -> 'Jakub2'
+    scorers: 'Jakub 1' -> 'Jakub1'
+    scorers: Marco1&Ben per-game goals don't add up to their scores, totals only
+    scorers: Akshay&Jakub1 per-game goals don't add up to their scores, totals only
+    scorers: Jakub2&Emiliano per-game goals don't add up to their scores, totals only
+    scorers: Jan&Martin per-game goals don't add up to their scores, totals only
+    scorers: Marcos&Kristian per-game goals don't add up to their scores, totals only
+    scorers: Richard&Alex per-game goals don't add up to their scores, totals only
+OK 202604  202604_ANDEL_TOURNAMENT.xlsx
+    scorers: Jan&Alex per-game goals don't add up to their scores, totals only
+    scorers: Marcos&Roman per-game goals don't add up to their scores, totals only
+
+9 of 9 files checked.

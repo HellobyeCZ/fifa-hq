@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0f3d2e">
+<title>FIFA HQ</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/css/base.css?v=2">
+<style>
+  main { min-height: 100vh; display: grid; place-content: center; gap: 1.4rem; padding: 1.5rem; max-width: 520px; margin: 0 auto; }
+  h1 { font-size: clamp(3rem, 12vw, 5rem); }
+  a.page { display: grid; gap: 0.2rem; padding: 1rem 1.1rem; border: 1px solid var(--line-strong); border-radius: var(--radius); color: var(--chalk); text-decoration: none; background: rgba(10,45,33,.55); }
+  a.page:hover { border-color: var(--yellow); }
+  a.page b { font-family: var(--display); font-weight: 900; font-size: 1.7rem; }
+  a.page span { color: var(--moss); }
+</style>
+</head>
+<body>
+  <main>
+    <h1>FIFA HQ</h1>
+    <a class="page" href="/hq"><b>Control</b><span>Run matches, enter results, manage teams. For the laptop. Needs the PIN.</span></a>
+    <a class="page" href="/screen"><b>Big screen</b><span>Live score, standings and replays for the second screen.</span></a>
+    <a class="page" href="/highlights"><b>Highlights</b><span>Clips, match timelines and the goal of the tournament vote.</span></a>
+    <a class="page" href="/archive"><b>Archive</b><span>Past tournaments and all-time stats.</span></a>
+    <a class="page" href="/remote"><b>Phone control</b><span>The same controls laid out for a phone. Needs the PIN.</span></a>
+  </main>
+</body>
+</html>

@@ -1,0 +1,631 @@
+// HQ control: run the live match, enter and correct results, manage teams and fixtures.
+// Two layouts share this script: /hq on the laptop ("desk": matchday in three columns) and /remote on a phone (tabs).
+(() => {
+  const { api, esc, toast, sideName, sideColor, minute, icon, store } = HQ;
+  const view = document.getElementById("view");
+  const DESK = document.body.dataset.layout === "desk";
+  const TABS = DESK ? ["match", "teams", "share"] : ["match", "fixtures", "teams", "share"];
+  const TAB_KEY = DESK ? "hq_tab_desk" : "hq_tab";
+  let st = null, byId = {}, net = null, formats = null;
+  let tab = TABS.includes(store.get(TAB_KEY)) ? store.get(TAB_KEY) : "match";
+  const drafts = {};                 // values typed into inputs, kept across re-renders
+  const open = new Set();            // expanded fixtures
+  let editingTeam = null, pendingRender = false, chosenFormat = null, chosenIp = null;
+  const skipTally = new Set();       // matches whose "Who scored?" prompt was skipped
+
+  const dv = (k, d = "") => (k in drafts ? drafts[k] : d);
+  const clearDrafts = (prefix) => Object.keys(drafts).forEach((k) => k.startsWith(prefix) && delete drafts[k]);
+  const inp = (key, attrs = "", d = "") => `<input data-draft="${key}" value="${esc(dv(key, d))}" ${attrs}>`;
+
+  function readableOn(hex) {
+    const n = parseInt((hex || "#000000").slice(1), 16);
+    const lum = (0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
+    return lum > 0.6 ? "#0a2d21" : "#f2f4ec";
+  }
+  const kit = (side) => `<span class="kit" style="--c:${esc(sideColor(side))}"></span>`;
+  const busyCount = () => (st.live_id ? 1 : 0) + (st.finished_id ? 1 : 0);
+
+  async function act(fn, okMsg) {
+    try {
+      const r = await fn();
+      if (okMsg) toast(okMsg);
+      return r ?? true;
+    } catch (e) {
+      if (e.status === 401) { HQ.setPin(""); showGate(); }
+      toast(e.message, true);
+      return false;
+    }
+  }
+
+  // ------------------------------------------------------------------ shared pieces
+  function matchHead(m, withScore) {
+    const side = (s, cls) => `<div class="s ${cls}">${kit(s)}<div><div class="n">${esc(sideName(s))}</div>
+      ${s.club ? `<div class="c">${esc(s.club)}</div>` : HQ.playersLine(s.team) ? `<div class="c">${esc(HQ.playersLine(s.team))}</div>` : ""}</div></div>`;
+    const mid = withScore ? `<div class="sc">${m.home_goals}–${m.away_goals}</div>` : `<div class="v">v</div>`;
+    return `<div class="mh">${side(m.home, "home")}${mid}${side(m.away, "away")}</div>`;
+  }
+
+  function eventsList(m) {
+    if (!m.events.length) return `<p class="muted">No events yet.</p>`;
+    return `<ul class="events">${m.events.map((e) => `<li>
+        <span class="m">${minute(e)}</span>${icon(e.type)}
+        <span class="who">${esc(e.player || (e.type === "goal" ? "Goal" : "Card"))}<small>${esc(sideName(m[e.side], true))}${e.source === "auto" ? ", auto" : ""}</small></span>
+        <span class="acts"><button class="btn btn-quiet" data-act="edit-ev" data-id="${e.id}" data-match="${m.id}">Edit</button>
+        <button class="btn btn-quiet" data-act="del-ev" data-id="${e.id}" aria-label="Delete">Delete</button></span></li>`).join("")}</ul>`;
+  }
+
+  const etRule = () => st.tournament.group_draws === "extra_time";
+  // How a result was decided: "" normal time, "et" extra time / golden goal, "pens" penalties.
+  function decidedDefault(m, key) {
+    if (`${key}d` in drafts) return drafts[`${key}d`];
+    const h = dv(`${key}h`, String(m.home_goals)), a = dv(`${key}a`, String(m.away_goals));
+    if (h !== "" && h === a && (m.knockout || etRule())) return "pens";
+    return m.decided && !(m.decided === "pens" && h !== a) ? m.decided : "";
+  }
+
+  function resultForm(m, key, cta) {
+    const dec = decidedDefault(m, key);
+    const showPens = dec === "pens";
+    const opt = (v, label) => `<label><input type="radio" name="dec-${key}" value="${v}" ${dec === v ? "checked" : ""}>${label}</label>`;
+    return `<div class="stack" data-result="${key}" data-ko="${m.knockout ? 1 : 0}">
+      <div class="seg" role="radiogroup" aria-label="How the match was decided">${opt("", "Normal time")}${opt("et", "Extra time")}${opt("pens", "Penalties")}</div>
+      <div class="score-in">
+        <label class="field">${esc(sideName(m.home))}${inp(`${key}h`, 'type="number" inputmode="numeric" min="0" max="99" class="num-in"', String(m.home_goals))}</label>
+        <span class="dash">–</span>
+        <label class="field" style="text-align:right">${esc(sideName(m.away))}${inp(`${key}a`, 'type="number" inputmode="numeric" min="0" max="99" class="num-in"', String(m.away_goals))}</label>
+      </div>
+      <div class="score-in pens ${showPens ? "" : "hidden"}">
+        <label class="field">Penalties${inp(`${key}ph`, 'type="number" inputmode="numeric" min="0" max="99" class="num-in"', m.pen_home ?? "")}</label>
+        <span class="dash">–</span>
+        <label class="field" style="text-align:right">Penalties${inp(`${key}pa`, 'type="number" inputmode="numeric" min="0" max="99" class="num-in"', m.pen_away ?? "")}</label>
+      </div>
+      <label class="field">Note (optional)${inp(`${key}n`, 'maxlength="80" placeholder="e.g. golden goal"', m.note || "")}</label>
+      <button class="btn btn-primary btn-block" data-act="result" data-id="${m.id}" data-key="${key}">${cta}</button>
+    </div>`;
+  }
+
+  // ------------------------------------------------------------------ scorer and red-card tally
+  const OWN = "own goal";
+  const same = (a, b) => (a || "").trim().toLowerCase() === (b || "").trim().toLowerCase();
+  function tallyNames(m, side, type) {
+    const names = [...((m[side].team && m[side].team.players) || [])];
+    m.events.filter((e) => e.side === side && e.type === type && e.player && !same(e.player, OWN))
+      .forEach((e) => { if (!names.some((n) => same(n, e.player))) names.push(e.player); });
+    if (type === "goal") names.push(OWN);
+    return names;
+  }
+  const tallyKey = (m, type, side, name) => `tl${m.id}:${type}:${side}:${name.toLowerCase()}`;
+  function tallyCount(m, type, side, name) {
+    const k = tallyKey(m, type, side, name);
+    if (k in drafts) return parseInt(drafts[k], 10) || 0;
+    return m.events.filter((e) => e.side === side && e.type === type && same(e.player, name)).length;
+  }
+  const sideGoals = (m, side) => (side === "home" ? m.home_goals : m.away_goals);
+  const assigned = (m, side) => tallyNames(m, side, "goal").reduce((n, p) => n + tallyCount(m, "goal", side, p), 0);
+  const tallyDone = (m) => ["home", "away"].every((s) => assigned(m, s) === sideGoals(m, s));
+
+  function tallyForm(m) {
+    const step = (type, side, name) => {
+      const n = tallyCount(m, type, side, name);
+      const label = name === OWN ? "Own goal" : name;
+      return `<div class="tl-row"><span>${esc(label)}</span>
+        <button class="btn btn-quiet tl-b" data-act="tl" data-id="${m.id}" data-type="${type}" data-side="${side}" data-name="${esc(name)}" data-d="-1" aria-label="One less for ${esc(label)}" ${n ? "" : "disabled"}>−</button>
+        <span class="tl-n num">${n}</span>
+        <button class="btn btn-quiet tl-b" data-act="tl" data-id="${m.id}" data-type="${type}" data-side="${side}" data-name="${esc(name)}" data-d="1" aria-label="One more for ${esc(label)}">+</button></div>`;
+    };
+    const sideBlock = (side) => {
+      const s = m[side], goals = sideGoals(m, side), got = assigned(m, side);
+      return `<div class="tl-side"><div class="tl-head">${kit(s)}<b>${esc(sideName(s))}</b><span class="muted">${got} of ${goals} goal${goals === 1 ? "" : "s"}</span></div>
+        ${goals || got ? tallyNames(m, side, "goal").map((p) => step("goal", side, p)).join("") : `<p class="muted">No goals.</p>`}
+        <div class="tl-sub">Red cards</div>${tallyNames(m, side, "red").map((p) => step("red", side, p)).join("") || `<p class="muted">Name the players on the Teams tab to count red cards.</p>`}</div>`;
+    };
+    const done = tallyDone(m);
+    const total = m.home_goals + m.away_goals, got = assigned(m, "home") + assigned(m, "away");
+    return `<div class="stack tally">${sideBlock("home")}${sideBlock("away")}
+      ${done ? `<button class="btn btn-primary btn-block" data-act="save-tally" data-id="${m.id}">Save scorers</button>`
+        : `<p class="muted">${got} of ${total} goals assigned. The scorers need to add up to the score.</p>`}</div>`;
+  }
+
+  // ------------------------------------------------------------------ Match tab
+  function renderMatch() {
+    const t = st.tournament;
+    if (!t.exists) {
+      return `<section class="panel stack"><h2>No fixtures yet</h2>
+        <p>Add the teams, pick a format and create the fixtures.</p>
+        <button class="btn btn-primary" data-act="tab" data-tab="teams">Set up teams</button></section>`;
+    }
+    const live = byId[st.live_id], fin = byId[st.finished_id], nxt = byId[st.next_id];
+    let html = "";
+    if (t.champion) {
+      html += `<section class="panel"><span class="chip chip-yellow">Champions</span>
+        <h2 style="margin-top:.6rem;font-size:2.4rem">${esc(t.champion.name)}</h2>
+        <p class="muted">Results can still be corrected under Fixtures.</p>
+        ${t.archive_key
+          ? `<p style="margin-top:.6rem">Archived. <a href="/archive?t=${encodeURIComponent(t.archive_key)}">Open in the archive</a></p>
+             <button class="btn" data-act="archive">Update the archive</button>`
+          : `<button class="btn btn-primary" style="margin-top:.6rem" data-act="archive">Archive this tournament</button>`}</section>`;
+    }
+    const last = byId[st.recent_ids[0]];
+    if (last && !live && !fin && !skipTally.has(last.id) && last.home_goals + last.away_goals > 0
+        && last.events.filter((e) => e.type === "goal" && e.player).length < last.home_goals + last.away_goals) {
+      html += `<section class="panel"><div class="row"><span class="chip">Last result</span><span class="label">${esc(last.label)}</span>
+        <button class="btn btn-quiet" style="margin-left:auto" data-act="skip-tally" data-id="${last.id}">Skip</button></div>
+        ${matchHead(last, true)}<h3>Who scored?</h3>${tallyForm(last)}</section>`;
+    }
+    if (live) html += liveView(live);
+    else if (fin) html += confirmView(fin);
+    else if (nxt) html += nextView(nxt);
+    else if (!t.champion) html += `<section class="panel"><h2>Waiting</h2><p class="muted">The next match is decided when the current round is complete.</p></section>`;
+    return html;
+  }
+
+  function liveView(m) {
+    const btn = (side, type, label) => {
+      const s = m[side], c = sideColor(s);
+      return type === "goal"
+        ? `<button class="goal-btn" style="--c:${esc(c)};--fg:${readableOn(c)}" data-act="add-ev" data-side="${side}" data-type="goal" data-match="${m.id}">Goal ${esc(sideName(s, true))}</button>`
+        : `<button class="btn" data-act="add-ev" data-side="${side}" data-type="yellow" data-match="${m.id}"><span class="ico ico-yellow"></span>${label} ${esc(sideName(s, true))}</button>`;
+    };
+    return `<section>
+      <div class="row"><span class="chip chip-live">Live</span><span class="label">${esc(m.label)}</span>${m.clock ? `<span class="label num">${esc(m.clock)}</span>` : ""}</div>
+      ${matchHead(m, true)}
+      <div class="goal-btns">${btn("home", "goal")}${btn("away", "goal")}</div>
+      <div class="card-btns">${btn("home", "card", "Card")}${btn("away", "card", "Card")}</div>
+      <h3>Events</h3>${eventsList(m)}
+      <details><summary>Fix the score without adding an event</summary>
+        <div class="stack"><div class="score-in">
+          <label class="field">${esc(sideName(m.home))}${inp(`fix${m.id}h`, 'type="number" inputmode="numeric" min="0" max="99" class="num-in"', String(m.home_goals))}</label>
+          <span class="dash">–</span>
+          <label class="field" style="text-align:right">${esc(sideName(m.away))}${inp(`fix${m.id}a`, 'type="number" inputmode="numeric" min="0" max="99" class="num-in"', String(m.away_goals))}</label>
+        </div><button class="btn" data-act="set-score" data-id="${m.id}">Save score</button></div>
+      </details>
+      <button class="btn btn-block" style="margin-top:.6rem" data-act="end" data-id="${m.id}">End match</button>
+    </section>`;
+  }
+
+  function confirmView(m) {
+    return `<section>
+      <div class="row"><span class="chip">Full time</span><span class="label">${esc(m.label)}</span></div>
+      ${matchHead(m, true)}
+      <h3>Confirm the result</h3>
+      ${resultForm(m, `cf${m.id}`, "Confirm result")}
+      <h3>Scorers</h3>${tallyForm(m)}
+      <h3>Events</h3>${eventsList(m)}
+      <button class="btn btn-quiet" style="margin-top:.6rem" data-act="resume" data-id="${m.id}">Back to live</button>
+    </section>`;
+  }
+
+  function nextView(m) {
+    const later = st.upcoming_ids.map((id) => byId[id]).filter((x) => x.id !== m.id).slice(0, 3);
+    return `<section>
+      <div class="row"><span class="chip chip-yellow">Next up</span><span class="label">${esc(m.label)}</span></div>
+      ${matchHead(m, false)}
+      <div class="stack" style="margin-top:1rem">
+        ${!m.home.club || !m.away.club ? `<p class="muted">Set each pair's club on the Teams tab; it stays the same all tournament.</p>` : ""}
+        <button class="btn btn-primary btn-block" data-act="kickoff" data-id="${m.id}" style="min-height:56px;font-size:1.15rem">Kick off</button>
+      </div>
+      <details style="margin-top:.6rem"><summary>Enter the result without live tracking</summary>${resultForm(m, `q${m.id}`, "Save result")}</details>
+      ${later.length ? `<h3>After this</h3><ul class="fx">${later.map((x) => `<li style="padding:.5rem 0;display:flex;gap:.5rem;align-items:center">
+        ${kit(x.home)}<span>${esc(sideName(x.home))}</span><span class="muted">v</span><span>${esc(sideName(x.away))}</span>${kit(x.away)}</li>`).join("")}</ul>` : ""}
+    </section>`;
+  }
+
+  // ------------------------------------------------------------------ Fixtures tab
+  function renderFixtures() {
+    if (!st.tournament.exists) return `<section class="panel"><h2>No fixtures yet</h2><p class="muted">Create them on the Teams tab.</p></section>`;
+    return st.stages.map((s) => {
+      const ms = st.matches.filter((m) => m.stage_id === s.id && m.status !== "bye");
+      return `<section><h2>${esc(s.name)}</h2><ul class="fx">${ms.map(fixtureRow).join("")}</ul></section>`;
+    }).join("");
+  }
+
+  function fixtureRow(m) {
+    const name = (s) => `<span class="${s.team ? "" : "tbd"}">${esc(sideName(s))}</span>`;
+    const mid = m.status === "scheduled" ? `<span class="muted">v</span>` : `${m.home_goals}–${m.away_goals}`;
+    const chip = { live: `<span class="chip chip-live">Live</span>`, finished: `<span class="chip">To confirm</span>`, confirmed: "", scheduled: "" }[m.status] || "";
+    const pens = m.pen_home !== null ? `${m.pen_home}–${m.pen_away} on penalties` : m.decided === "et" ? "after extra time" : "";
+    const isOpen = open.has(m.id);
+    return `<li><button class="fx-row" data-act="toggle-fx" data-id="${m.id}" aria-expanded="${isOpen}">
+        <span class="seq">${m.seq}</span>
+        <span class="t">${m.home.team ? `<span class="dot" style="--c:${esc(m.home.team.color)}"></span>` : ""}${name(m.home)}</span>
+        <span class="mid">${mid}</span>
+        <span class="t a">${name(m.away)}${m.away.team ? `<span class="dot" style="--c:${esc(m.away.team.color)}"></span>` : ""}</span>
+        <span class="sub">${esc(m.label)}${pens ? `, ${pens}` : ""}${m.note ? `. ${esc(m.note)}` : ""} ${chip}</span>
+      </button>${isOpen ? `<div class="fx-open">${fixtureActions(m)}</div>` : ""}</li>`;
+  }
+
+  function fixtureActions(m) {
+    if (!m.home.team || !m.away.team) return `<p class="muted">Teams are decided by ${esc(m.home.label)} and ${esc(m.away.label)}.</p>`;
+    if (m.status === "live" || m.status === "finished") return `<button class="btn" data-act="tab" data-tab="match">Open in Match</button>`;
+    if (m.status === "scheduled") {
+      return `${busyCount() ? `<p class="muted">Finish the current match before starting this one.</p>` : `<button class="btn btn-primary" data-act="kickoff" data-id="${m.id}">Kick off</button>`}
+        <details><summary>Enter the result without live tracking</summary>${resultForm(m, `fx${m.id}`, "Save result")}</details>`;
+    }
+    return `${resultForm(m, `fx${m.id}`, "Save corrected result")}
+      <h3>Scorers</h3>${tallyForm(m)}
+      ${m.events.length ? `<details><summary>Events (${m.events.length})</summary>${eventsList(m)}</details>` : ""}
+      <button class="btn btn-danger" data-act="reset-match" data-id="${m.id}">Reset match to not played</button>`;
+  }
+
+  // ------------------------------------------------------------------ Standings (laptop only)
+  function qualifyCount() {
+    const f = st.tournament.format;
+    if (!f) return 0;
+    if (f.type === "league_playoff") return f.playoff;
+    if (f.type === "groups_knockout") return f.advance;
+    return 0;
+  }
+
+  function renderStandings() {
+    if (!st.tournament.exists) return `<p class="muted">Tables appear once the fixtures are created.</p>`;
+    const live = byId[st.live_id] || byId[st.finished_id];
+    const playing = new Set(live ? [live.home.team?.id, live.away.team?.id] : []);
+    const q = qualifyCount();
+    const active = st.stages.find((s) => !s.complete) || st.stages[st.stages.length - 1];
+    const ordered = [active, ...st.stages.filter((s) => s !== active)];
+    return ordered.map((s) => {
+      if (s.kind !== "knockout") {
+        const tables = s.groups.map((g) => `${s.groups.length > 1 ? `<h3>Group ${esc(g.grp)}</h3>` : ""}<table class="mini">
+          <thead><tr><th></th><th class="t">Team</th><th title="Played">P</th><th title="Won">W</th><th title="Drawn">D</th><th title="Lost">L</th><th title="Goal difference">GD</th><th title="Points">Pts</th></tr></thead>
+          <tbody>${g.table.map((r) => `<tr class="${r.pos <= q ? "q" : ""} ${playing.has(r.team_id) ? "playing" : ""}"><td class="muted">${r.pos}</td>
+            <td class="t"><span class="kit" style="--c:${esc(r.color)}"></span><span>${esc(r.name)}</span></td>
+            <td>${r.p}</td><td>${r.w}</td><td>${r.d}</td><td>${r.l}</td><td>${r.gd > 0 ? "+" : ""}${r.gd}</td><td class="pts">${r.pts}</td></tr>`).join("")}</tbody></table>`).join("");
+        const notes = [q ? (s.kind === "groups" ? (q === 1 ? "Group winners go through." : `Top ${q} go through.`) : `Top ${q} reach the ${q === 2 ? "final" : "playoffs"}.`) : "",
+          st.tournament.group_draws === "extra_time" ? "Extra-time win 2 pts, loss 1 pt." : ""].filter(Boolean).join(" ");
+        return `<section><h3 style="margin-top:0">${esc(s.name)}</h3>${tables}${notes ? `<p class="legend">${notes}</p>` : ""}</section>`;
+      }
+      return `<section><h3 style="margin-top:0">${esc(s.name)}</h3>${s.rounds.map((r) => `<div class="ko-round"><h3>${esc(r.name)}</h3>${r.matches.map((id) => koTie(byId[id])).join("")}</div>`).join("")}</section>`;
+    }).join("");
+  }
+
+  function koTie(m) {
+    if (m.status === "bye") return "";
+    const done = m.status === "confirmed" || m.status === "live" || m.status === "finished";
+    const line = (side) => {
+      const s = m[side], cls = !s.team ? "tbd" : m.winner ? (m.winner === side ? "win" : "lose") : "";
+      return `<span class="tm ${cls}">${kit(s)}<span>${esc(sideName(s))}</span></span><span class="g num">${done ? (side === "home" ? m.home_goals : m.away_goals) : ""}</span>`;
+    };
+    const extra = m.pen_home !== null ? `${m.pen_home}–${m.pen_away} on penalties` : m.decided === "et" ? "after extra time" : m.status === "live" ? "Live" : "";
+    return `<div class="ko-tie">${line("home")}${line("away")}${extra ? `<small>${esc(extra)}</small>` : ""}</div>`;
+  }
+
+  // ------------------------------------------------------------------ Teams tab
+  function renderTeams() {
+    const t = st.tournament;
+    const locked = t.exists;
+    const list = st.teams.map((tm) => editingTeam === tm.id ? `<li>${teamForm(tm)}</li>` : `<li><div class="line">
+        <span class="kit" style="--c:${esc(tm.color)}"></span>
+        <div class="who"><b>${esc(tm.name)}</b><span class="muted">${esc([HQ.playersLine(tm) || (tm.players.length ? "" : "No players named"), tm.club ? `plays as ${tm.club}` : "No club yet"].filter(Boolean).join(", "))}</span></div>
+        <button class="btn btn-quiet" data-act="edit-team" data-id="${tm.id}">Edit</button>
+        ${locked ? "" : `<button class="btn btn-quiet" data-act="del-team" data-id="${tm.id}">Remove</button>`}</div></li>`).join("");
+    return `
+      <section><h2>Teams (${st.teams.length})</h2>
+        ${st.teams.length ? `<ul class="teams">${list}</ul>` : `<p class="muted">No teams yet. Each team is a fixed pair of players.</p>`}
+        ${locked ? `<p class="muted" style="margin-top:.6rem">Names, players and colours can still be edited. To add or remove teams, start over below.</p>` : `
+        <div class="panel stack" style="margin-top:1rem"><h3 style="margin:0">Add a team</h3>
+          <div class="grid2"><label class="field">Player 1${inp("nt-p1", 'maxlength="30"')}</label><label class="field">Player 2${inp("nt-p2", 'maxlength="30"')}</label></div>
+          <label class="field">Team name (optional)${inp("nt-name", 'maxlength="40" placeholder="Leave empty to use the players\' names"')}</label>
+          <label class="field">Club in EA FC, the same all tournament (optional)${inp("nt-club", 'maxlength="40" placeholder="e.g. Real Madrid"')}</label>
+          <button class="btn btn-primary" data-act="add-team">Add team</button>
+        </div>`}
+      </section>
+      <section><h2>Format</h2>${locked ? `
+        <p>${esc(t.format_text)}</p>
+        <p class="muted">${t.played} of ${t.total} matches played.</p>
+        <button class="btn btn-danger" style="margin-top:.6rem" data-act="start-over">Start over</button>
+        <p class="muted">Deletes the fixtures and results but keeps the teams.</p>` : formatPicker()}
+      </section>
+      <section><h2>Settings</h2><div class="stack">
+        <label class="field">Tournament name${inp("set-name", 'maxlength="60"', t.name)}</label>
+        <label class="field">Minutes per match, including setup (for time estimates)${inp("set-min", 'type="number" inputmode="numeric" min="5" max="60"', String(t.minutes_per_match))}</label>
+        <label class="check"><input type="checkbox" id="set-et" ${dv("set-et", t.group_draws === "extra_time" ? "1" : "0") === "1" ? "checked" : ""}>Drawn group matches go to extra time (2 points for the winner, 1 for the loser)</label>
+        <button class="btn" data-act="save-settings">Save settings</button></div>
+      </section>`;
+  }
+
+  function teamForm(tm) {
+    const k = `et${tm.id}`;
+    return `<div class="stack">
+      <label class="field">Team name${inp(`${k}name`, 'maxlength="40"', tm.name)}</label>
+      <div class="grid2"><label class="field">Player 1${inp(`${k}p1`, 'maxlength="30"', tm.player1)}</label><label class="field">Player 2${inp(`${k}p2`, 'maxlength="30"', tm.player2)}</label></div>
+      <label class="field">Club in EA FC${inp(`${k}club`, 'maxlength="40" placeholder="e.g. Real Madrid"', tm.club || "")}</label>
+      <div class="row"><label class="field" style="flex:1">Short code${inp(`${k}short`, 'maxlength="4"', tm.short)}</label>
+        <label class="field">Colour<input type="color" data-draft="${k}color" value="${esc(dv(`${k}color`, tm.color))}"></label></div>
+      <div class="grid2"><button class="btn" data-act="cancel-team">Cancel</button><button class="btn btn-primary" data-act="save-team" data-id="${tm.id}">Save team</button></div>
+    </div>`;
+  }
+
+  function formatPicker() {
+    if (st.teams.length < 2) return `<p class="muted">Add at least two teams to see the formats.</p>`;
+    if (!formats || formats.teams !== st.teams.length) { loadFormats(); return `<p class="muted">Loading formats…</p>`; }
+    const opts = formats.options;
+    if (!chosenFormat || !opts.some((o) => JSON.stringify(o.format) === chosenFormat)) chosenFormat = JSON.stringify(opts[0].format);
+    return `<div class="opts">${opts.map((o) => {
+      const key = JSON.stringify(o.format);
+      return `<label class="opt"><input type="radio" name="fmt" value="${esc(key)}" ${key === chosenFormat ? "checked" : ""}>
+        <span><b>${esc(o.description)}</b>${o.recommended ? ` <span class="chip chip-yellow">Recommended</span>` : ""}
+        <span class="meta" style="display:block">${o.matches} matches, about ${HQ.formatDuration(o.minutes)}</span></span></label>`;
+    }).join("")}</div>
+    <label class="check"><input type="checkbox" id="shuffle" ${dv("shuffle", "1") === "1" ? "checked" : ""}>Random draw (unticked keeps the order the teams were added)</label>
+    <button class="btn btn-primary btn-block" data-act="generate">Create fixtures</button>`;
+  }
+
+  async function loadFormats() {
+    const r = await act(() => api("/api/formats"));
+    if (r) { formats = r; render(); }
+  }
+
+  // ------------------------------------------------------------------ Share tab
+  function renderShare() {
+    if (!net) { loadNet(); return `<p class="muted">Finding the laptop's address…</p>`; }
+    const ip = chosenIp && net.ips.includes(chosenIp) ? chosenIp : net.ips[0];
+    const base = `http://${ip}:${net.port}`;
+    const item = (path, title, text) => {
+      const url = base + path;
+      return `<div class="share"><img alt="QR code for ${esc(title)}" src="/api/qr?url=${encodeURIComponent(url)}">
+        <div><h3 style="margin-top:0">${esc(title)}</h3><p class="muted">${esc(text)}</p><span class="url">${esc(url)}</span><br>
+        <button class="btn btn-quiet" data-act="copy" data-url="${esc(url)}">Copy link</button></div></div>`;
+    };
+    return `<section><h2>Open on other screens</h2>
+      <p class="muted">Every device must be on the same Wi-Fi as the laptop.</p>
+      ${net.ips.length > 1 ? `<label class="field">Network address<select id="ip-pick">${net.ips.map((i) => `<option ${i === ip ? "selected" : ""}>${esc(i)}</option>`).join("")}</select></label>` : ""}
+      <div class="shares">
+      ${item("/screen", "Big screen", "Standings, live score and replays. Open it on the second screen.")}
+      ${item("/highlights", "Highlights", "Clips, match timelines and the goal of the tournament vote. For everyone.")}
+      ${item("/archive", "Archive", "Past tournaments and all-time stats.")}
+      ${item("/hq", "Control", "Run the tournament from a laptop or computer. Needs the PIN.")}
+      ${item("/remote", "Phone control", "The same controls laid out for a phone, if you ever want them. Needs the PIN.")}
+      </div></section>
+      <section><button class="btn btn-quiet" data-act="logout">${DESK ? "Lock this computer" : "Lock this phone"}</button></section>`;
+  }
+
+  async function loadNet() {
+    const r = await act(() => api("/api/network"));
+    if (r) { net = r; render(); }
+  }
+
+  // ------------------------------------------------------------------ render
+  function render() {
+    if (!st) return;
+    const a = document.activeElement;
+    if (a && view.contains(a) && ["INPUT", "SELECT", "TEXTAREA"].includes(a.tagName)) { pendingRender = true; return; }
+    pendingRender = false;
+    document.getElementById("t-name").textContent = st.tournament.name;
+    document.title = `${st.tournament.name}: HQ`;
+    document.querySelectorAll("#tabs button").forEach((b) => b.setAttribute("aria-current", b.dataset.tab === tab ? "page" : "false"));
+    view.className = DESK && tab === "match" ? "matchday" : `view-${tab}`;
+    if (DESK && tab === "match") {
+      view.innerHTML = `<div class="col"><h2 class="col-title">Match</h2>${renderMatch()}</div>
+        <div class="col"><h2 class="col-title">Fixtures</h2>${renderFixtures()}</div>
+        <div class="col standings"><h2 class="col-title">Standings</h2>${renderStandings()}</div>`;
+      return;
+    }
+    view.innerHTML = { match: renderMatch, fixtures: renderFixtures, teams: renderTeams, share: renderShare }[tab]();
+  }
+
+  async function refresh() {
+    const r = await act(() => api("/api/state"));
+    if (!r) return;
+    st = r;
+    byId = HQ.index(st);
+    const names = new Set();
+    st.matches.forEach((m) => m.events.forEach((e) => e.player && names.add(e.player)));
+    document.getElementById("players").innerHTML = [...names].sort().map((n) => `<option value="${esc(n)}">`).join("");
+    render();
+  }
+
+  view.addEventListener("focusout", () => setTimeout(() => {
+    const a = document.activeElement;
+    if (pendingRender && !(a && view.contains(a) && ["INPUT", "SELECT", "TEXTAREA"].includes(a.tagName))) render();
+  }, 0));
+
+  view.addEventListener("input", (e) => {
+    const k = e.target.dataset.draft;
+    if (k) drafts[k] = e.target.value;
+    const box = e.target.closest("[data-result]");
+    // Only the two score fields move the default; a tap on the radios themselves is handled on "change".
+    const scoreField = box && [`${box.dataset.result}h`, `${box.dataset.result}a`].includes(k);
+    if (scoreField && !(`${box.dataset.result}d` in drafts)) syncDecided(box);
+  });
+
+  // Keep the Normal time / Extra time / Penalties choice and the shoot-out fields in step with the score typed.
+  function syncDecided(box) {
+    const key = box.dataset.result, m = byId[parseInt(box.querySelector("[data-act=result]").dataset.id, 10)];
+    const dec = decidedDefault(m, key);
+    box.querySelectorAll(`input[name="dec-${key}"]`).forEach((r) => { r.checked = r.value === dec; });
+    box.querySelector(".pens").classList.toggle("hidden", dec !== "pens");
+  }
+
+  view.addEventListener("change", (e) => {
+    if (e.target.name === "fmt") chosenFormat = e.target.value;
+    if (e.target.id === "shuffle") drafts.shuffle = e.target.checked ? "1" : "0";
+    if (e.target.id === "set-et") drafts["set-et"] = e.target.checked ? "1" : "0";
+    if (e.target.name && e.target.name.startsWith("dec-")) {
+      const box = e.target.closest("[data-result]");
+      drafts[`${box.dataset.result}d`] = e.target.value;
+      box.querySelector(".pens").classList.toggle("hidden", e.target.value !== "pens");
+    }
+    if (e.target.id === "ip-pick") { chosenIp = e.target.value; render(); }
+  });
+
+  // ------------------------------------------------------------------ actions
+  const intOrNull = (v) => (v === "" || v === undefined || v === null ? null : parseInt(v, 10));
+
+  function resultBody(key, m) {
+    const box = view.querySelector(`[data-result="${key}"]`);
+    const val = (suffix, d) => {
+      const el = box && box.querySelector(`[data-draft="${key}${suffix}"]`);
+      return dv(`${key}${suffix}`, el ? el.value : d);
+    };
+    const body = { home_goals: intOrNull(val("h", m.home_goals)), away_goals: intOrNull(val("a", m.away_goals)) };
+    if (body.home_goals === null || body.away_goals === null) return null;
+    const checked = box && box.querySelector(`input[name="dec-${key}"]:checked`);
+    const dec = `${key}d` in drafts ? drafts[`${key}d`] : checked ? checked.value : "";
+    body.decided = dec || null;
+    if (dec === "pens") {
+      body.pen_home = intOrNull(val("ph", ""));
+      body.pen_away = intOrNull(val("pa", ""));
+    }
+    body.note = val("n", m.note || "");
+    return body;
+  }
+
+  view.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-act]");
+    if (!b) return;
+    const id = b.dataset.id ? parseInt(b.dataset.id, 10) : null;
+    const m = id ? byId[id] : null;
+    switch (b.dataset.act) {
+      case "tab": setTab(b.dataset.tab); break;
+      case "kickoff":
+        if (await act(() => api(`/api/matches/${id}/start`, { method: "POST", body: {} }), "Kick-off")) setTab("match");
+        break;
+      case "add-ev": openSheet({ matchId: parseInt(b.dataset.match, 10), side: b.dataset.side, type: b.dataset.type }); break;
+      case "edit-ev": {
+        const mm = byId[parseInt(b.dataset.match, 10)];
+        const ev = mm.events.find((x) => x.id === id);
+        openSheet({ matchId: mm.id, side: ev.side, type: ev.type, event: ev });
+        break;
+      }
+      case "del-ev": if (confirm("Delete this event? A goal also comes off the score.")) await act(() => api(`/api/events/${id}`, { method: "DELETE" }), "Event deleted"); break;
+      case "set-score": {
+        const h = intOrNull(dv(`fix${id}h`, m.home_goals)), a = intOrNull(dv(`fix${id}a`, m.away_goals));
+        if (h === null || a === null) return toast("Enter both scores.", true);
+        if (await act(() => api(`/api/matches/${id}/score`, { method: "POST", body: { home_goals: h, away_goals: a } }), "Score saved")) clearDrafts(`fix${id}`);
+        break;
+      }
+      case "end": if (confirm("End the match? You can still go back to live before confirming.")) await act(() => api(`/api/matches/${id}/end`, { method: "POST" }), "Full time"); break;
+      case "resume": await act(() => api(`/api/matches/${id}/resume`, { method: "POST" })); break;
+      case "result": {
+        const body = resultBody(b.dataset.key, m);
+        if (!body) return toast("Enter both scores.", true);
+        if (await act(() => api(`/api/matches/${id}/result`, { method: "POST", body }), "Result saved")) {
+          clearDrafts(b.dataset.key);
+          skipTally.delete(id);
+        }
+        break;
+      }
+      case "tl": {
+        const k = tallyKey(m, b.dataset.type, b.dataset.side, b.dataset.name);
+        drafts[k] = String(Math.max(0, Math.min(99, tallyCount(m, b.dataset.type, b.dataset.side, b.dataset.name) + parseInt(b.dataset.d, 10))));
+        render();
+        break;
+      }
+      case "save-tally": {
+        const body = { goals: { home: {}, away: {} }, reds: { home: {}, away: {} } };
+        for (const side of ["home", "away"]) {
+          tallyNames(m, side, "goal").forEach((p) => { body.goals[side][p] = tallyCount(m, "goal", side, p); });
+          tallyNames(m, side, "red").forEach((p) => { body.reds[side][p] = tallyCount(m, "red", side, p); });
+        }
+        if (await act(() => api(`/api/matches/${id}/tally`, { method: "PUT", body }), "Scorers saved")) clearDrafts(`tl${id}:`);
+        break;
+      }
+      case "skip-tally": skipTally.add(id); render(); break;
+      case "archive": {
+        const r = await act(() => api("/api/archive/current", { method: "POST" }));
+        if (r) toast(st.tournament.archive_key ? "Archive updated" : "Tournament archived");
+        break;
+      }
+      case "reset-match": if (confirm("Reset this match? Its score and events are deleted.")) await act(() => api(`/api/matches/${id}/reset`, { method: "POST" }), "Match reset"); break;
+      case "toggle-fx": open.has(id) ? open.delete(id) : open.add(id); render(); break;
+      case "add-team": {
+        const p1 = dv("nt-p1").trim(), p2 = dv("nt-p2").trim();
+        const name = dv("nt-name").trim() || [p1, p2].filter(Boolean).join(" & ");
+        if (!name) return toast("Enter the players or a team name.", true);
+        if (await act(() => api("/api/teams", { method: "POST", body: { name, player1: p1, player2: p2, club: dv("nt-club").trim() } }), `${name} added`)) { clearDrafts("nt-"); formats = null; }
+        break;
+      }
+      case "edit-team": editingTeam = id; render(); break;
+      case "cancel-team": clearDrafts(`et${editingTeam}`); editingTeam = null; render(); break;
+      case "save-team": {
+        const tm = st.teams.find((x) => x.id === id), k = `et${id}`;
+        const body = { name: dv(`${k}name`, tm.name).trim(), player1: dv(`${k}p1`, tm.player1).trim(), player2: dv(`${k}p2`, tm.player2).trim(),
+          short: dv(`${k}short`, tm.short).trim() || null, color: dv(`${k}color`, tm.color), club: dv(`${k}club`, tm.club || "").trim() };
+        if (await act(() => api(`/api/teams/${id}`, { method: "PUT", body }), "Team saved")) { clearDrafts(k); editingTeam = null; render(); }
+        break;
+      }
+      case "del-team": if (confirm("Remove this team?")) { if (await act(() => api(`/api/teams/${id}`, { method: "DELETE" }), "Team removed")) formats = null; } break;
+      case "generate": {
+        const fmt = JSON.parse(chosenFormat);
+        await act(() => api("/api/tournament/generate", { method: "POST", body: { format: fmt, shuffle: dv("shuffle", "1") === "1" } }), "Fixtures created");
+        break;
+      }
+      case "start-over":
+        if (confirm(`Start over? All fixtures and results are deleted. Teams stay.${st.tournament.champion && !st.tournament.archive_key ? " This tournament isn't in the archive yet." : ""}`)) {
+          if (await act(() => api("/api/tournament/reset", { method: "POST" }), "Fixtures deleted")) formats = null;
+        }
+        break;
+      case "save-settings": {
+        const body = { tournament_name: dv("set-name", st.tournament.name), minutes_per_match: intOrNull(dv("set-min", st.tournament.minutes_per_match)),
+          group_draws: dv("set-et", st.tournament.group_draws === "extra_time" ? "1" : "0") === "1" ? "extra_time" : "draw" };
+        if (await act(() => api("/api/settings", { method: "PUT", body }), "Settings saved")) { clearDrafts("set-"); formats = null; }
+        break;
+      }
+      case "copy":
+        try { await navigator.clipboard.writeText(b.dataset.url); toast("Link copied"); } catch (err) { toast(b.dataset.url); }
+        break;
+      case "logout": HQ.setPin(""); showGate(); break;
+    }
+  });
+
+  // ------------------------------------------------------------------ event sheet
+  const sheet = document.getElementById("sheet");
+  const sform = document.getElementById("sheet-form");
+  let sheetCtx = null;
+
+  function openSheet(ctx) {
+    sheetCtx = ctx;
+    const m = byId[ctx.matchId];
+    document.getElementById("sheet-title").textContent = ctx.event ? "Edit event" : ctx.type === "goal" ? "Goal" : "Card";
+    document.getElementById("sheet-side").innerHTML = ["home", "away"].map((s) =>
+      `<label><input type="radio" name="side" value="${s}" ${s === ctx.side ? "checked" : ""}><span class="dot" style="--c:${esc(sideColor(m[s]))}"></span>${esc(sideName(m[s], true))}</label>`).join("");
+    const type = ctx.event ? ctx.event.type : ctx.type;
+    sform.querySelectorAll('input[name=type]').forEach((r) => { r.checked = r.value === type; r.disabled = !!ctx.event && r.value !== type; });
+    sform.player.value = ctx.event ? ctx.event.player : "";
+    sform.minute.value = ctx.event && ctx.event.minute !== null ? ctx.event.minute : "";
+    sheet.showModal();
+    setTimeout(() => sform.player.focus(), 50);
+  }
+
+  sheet.addEventListener("close", async () => {
+    if (sheet.returnValue !== "save" || !sheetCtx) return;
+    const side = sform.querySelector("input[name=side]:checked").value;
+    const type = sform.querySelector("input[name=type]:checked").value;
+    const minuteVal = intOrNull(sform.minute.value);
+    if (sheetCtx.event) {
+      await act(() => api(`/api/events/${sheetCtx.event.id}`, { method: "PATCH", body: { player: sform.player.value, minute: minuteVal, side } }), "Event updated");
+    } else {
+      await act(() => api(`/api/matches/${sheetCtx.matchId}/events`, { method: "POST", body: { type, side, player: sform.player.value, minute: minuteVal } }),
+        type === "goal" ? "Goal added" : "Card added");
+    }
+    sheetCtx = null;
+  });
+
+  // ------------------------------------------------------------------ tabs, PIN, start
+  function setTab(t) {
+    tab = TABS.includes(t) ? t : "match";  // the laptop has no Fixtures tab: fixtures sit beside the match
+    store.set(TAB_KEY, tab); window.scrollTo(0, 0); render();
+  }
+  document.getElementById("tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-tab]"); if (b) setTab(b.dataset.tab); });
+
+  const gate = document.getElementById("gate");
+  function showGate() { gate.classList.remove("hidden"); setTimeout(() => document.getElementById("gate-pin").focus(), 50); }
+  document.getElementById("gate-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    HQ.setPin(document.getElementById("gate-pin").value.trim());
+    try {
+      await api("/api/auth/check", { method: "POST" });
+      gate.classList.add("hidden");
+      document.getElementById("gate-pin").value = "";
+      refresh();
+    } catch (err) {
+      HQ.setPin("");
+      toast(err.status === 401 ? "Wrong PIN" : err.message, true);
+    }
+  });
+
+  (async () => {
+    try { await api("/api/auth/check", { method: "POST" }); } catch (err) { showGate(); }
+    HQ.live((msg) => { if (msg.type === "state") refresh(); }, (on) => document.getElementById("conn").classList.toggle("on", on));
+  })();
+})();

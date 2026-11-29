@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f3d2e">
+<title>Archive</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/css/base.css?v=2">
+<style>
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; padding: 1rem clamp(1rem, 4vw, 2.5rem); border-bottom: 1px solid var(--line); background: var(--turf-deep); position: sticky; top: 0; z-index: 5; }
+  .top h1 { font-size: clamp(1.8rem, 4vw, 2.6rem); }
+  .top h1 a { color: inherit; text-decoration: none; }
+  .switch { display: inline-flex; border: 1px solid var(--line-strong); border-radius: var(--radius); overflow: hidden; }
+  .switch a { padding: 0.5em 1em; min-height: 44px; display: inline-flex; align-items: center; color: var(--chalk); text-decoration: none; font-weight: 600; }
+  .switch a + a { border-left: 1px solid var(--line-strong); }
+  .switch a[aria-current="page"] { background: var(--chalk); color: var(--turf-deep); }
+  main { max-width: 1000px; margin: 0 auto; padding: 1.2rem clamp(1rem, 4vw, 2.5rem) 3rem; display: grid; gap: 2.2rem; }
+  main > *, .grid2 > * { min-width: 0; }  /* let wide tables scroll inside their box instead of widening the page */
+  h2 { font-size: clamp(1.6rem, 3.4vw, 2.2rem); margin-bottom: 0.7rem; }
+  h3 { font-size: 1.35rem; margin: 1.1rem 0 0.5rem; }
+  .empty, .note { color: var(--moss); max-width: 60ch; }
+  .note { font-size: 0.9rem; margin-top: 0.5rem; }
+
+  /* list of tournaments */
+  ul.nights { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
+  ul.nights a { display: grid; grid-template-columns: 8.5rem 1fr auto; gap: 0.3rem 1rem; align-items: baseline; padding: 0.9rem 0; border-top: 1px solid var(--line); color: var(--chalk); text-decoration: none; }
+  ul.nights a:hover .champ { text-decoration: underline; text-decoration-color: var(--yellow); }
+  ul.nights .when { font-family: var(--display); font-weight: 900; font-size: 1.35rem; }
+  ul.nights .champ { font-weight: 600; }
+  ul.nights .final { color: var(--moss); }
+  ul.nights .pairs { color: var(--moss); font-size: 0.9rem; text-align: right; white-space: nowrap; }
+  @media (max-width: 560px) {
+    ul.nights a { grid-template-columns: 1fr auto; }
+    ul.nights .who { grid-column: 1 / -1; }
+  }
+
+  /* one tournament */
+  .back { display: inline-flex; min-height: 44px; align-items: center; }
+  .title { display: grid; gap: 0.3rem; }
+  .title h2 { font-size: clamp(2.4rem, 8vw, 4rem); margin: 0; }
+  .champs { border: 1px solid var(--yellow); border-radius: var(--radius); padding: 1rem 1.1rem; display: grid; gap: 0.3rem; background: rgba(10,45,33,.55); }
+  .champs b { font-family: var(--display); font-weight: 900; font-size: clamp(1.8rem, 6vw, 2.6rem); line-height: 1; }
+  .scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { padding: 0.45rem 0.5rem; text-align: right; white-space: nowrap; }
+  th { color: var(--moss); font-weight: 600; font-size: 0.85rem; border-bottom: 1px solid var(--line-strong); }
+  td { border-bottom: 1px solid var(--line); }
+  th.t, td.t { text-align: left; }
+  td.t { display: flex; gap: 0.5rem; align-items: center; min-width: 9rem; }
+  td.pts { font-weight: 600; }
+  .ties { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
+  .tie { display: grid; grid-template-columns: 1fr auto 1fr; gap: 0.6rem; align-items: center; padding: 0.55rem 0; border-top: 1px solid var(--line); }
+  .tie .h { text-align: right; }
+  .tie .sc { font-family: var(--display); font-weight: 900; font-size: 1.5rem; min-width: 3.4rem; text-align: center; }
+  .tie .win { font-weight: 600; }
+  .tie .lose { color: var(--moss); }
+  .tie small { display: block; color: var(--moss); font-size: 0.8rem; text-align: center; font-family: var(--body); font-weight: 400; }
+  .fx { list-style: none; margin: 0; padding: 0; }
+  .fx li { display: grid; grid-template-columns: 3.2rem 1fr auto 1fr; gap: 0.6rem; align-items: center; padding: 0.5rem 0; border-top: 1px solid var(--line); }
+  .fx .time { color: var(--moss); font-size: 0.85rem; }
+  .fx .h { text-align: right; }
+  .fx .sc { font-weight: 600; text-align: center; min-width: 3rem; }
+  .fx .meta { grid-column: 2 / -1; color: var(--moss); font-size: 0.85rem; text-align: center; margin-top: -0.2rem; }
+  @media (max-width: 560px) { .fx li { grid-template-columns: 1fr auto 1fr; } .fx .time { grid-column: 1 / -1; } .fx .meta { grid-column: 1 / -1; } }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 1.6rem; }
+  ol.rank { margin: 0; padding: 0; list-style: none; }
+  ol.rank li { display: flex; justify-content: space-between; gap: 1rem; padding: 0.35rem 0; border-top: 1px solid var(--line); }
+  ol.rank .n { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .ico { margin-right: 0.3rem; }
+  th.l, td.l { text-align: left; }
+  td a, td.t a { color: var(--chalk); text-decoration: none; }
+  td a:hover { text-decoration: underline; text-decoration-color: var(--yellow); }
+  td.wrap { white-space: normal; text-align: left; min-width: 12rem; color: var(--moss); }
+  .facts { display: flex; flex-wrap: wrap; gap: 0.6rem 1.6rem; }
+  .facts div { display: grid; }
+  .facts b { font-family: var(--display); font-weight: 900; font-size: 2rem; line-height: 1; }
+  .facts span { color: var(--moss); font-size: 0.85rem; }
+  .chips { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+  .chips .chip { font-size: 0.9rem; padding: 0.25em 0.7em; }
+</style>
+</head>
+<body>
+  <header class="top">
+    <h1><a href="/archive">Archive</a></h1>
+    <nav class="switch" aria-label="Archive views">
+      <a href="/archive" data-view="list">Tournaments</a><a href="/archive?view=players" data-view="players">All-time</a><a href="/archive?view=clubs" data-view="clubs">Clubs</a>
+    </nav>
+  </header>
+  <main id="view"><p class="empty">Loading…</p></main>
+  <script src="/static/js/common.js?v=2"></script>
+  <script src="/static/js/archive.js?v=5"></script>
+</body>
+</html>

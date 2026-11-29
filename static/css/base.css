@@ -1,0 +1,131 @@
+/* FIFA HQ - shared tokens and components
+   Turf green base, chalk-white lines, referee-card yellow and red as the only accents. */
+
+@font-face { font-family: "Big Shoulders"; font-weight: 700; font-display: swap;
+  src: url(/static/fonts/big-shoulders-display-latin-700-normal.woff2) format("woff2");
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "Big Shoulders"; font-weight: 700; font-display: swap;
+  src: url(/static/fonts/big-shoulders-display-latin-ext-700-normal.woff2) format("woff2");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: "Big Shoulders"; font-weight: 900; font-display: swap;
+  src: url(/static/fonts/big-shoulders-display-latin-900-normal.woff2) format("woff2");
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "Big Shoulders"; font-weight: 900; font-display: swap;
+  src: url(/static/fonts/big-shoulders-display-latin-ext-900-normal.woff2) format("woff2");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: "Barlow"; font-weight: 400; font-display: swap;
+  src: url(/static/fonts/barlow-latin-400-normal.woff2) format("woff2");
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "Barlow"; font-weight: 400; font-display: swap;
+  src: url(/static/fonts/barlow-latin-ext-400-normal.woff2) format("woff2");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: "Barlow"; font-weight: 600; font-display: swap;
+  src: url(/static/fonts/barlow-latin-600-normal.woff2) format("woff2");
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "Barlow"; font-weight: 600; font-display: swap;
+  src: url(/static/fonts/barlow-latin-ext-600-normal.woff2) format("woff2");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+
+:root {
+  --turf: #0f3d2e;
+  --turf-stripe: #124631;
+  --turf-deep: #0a2d21;
+  --chalk: #f2f4ec;
+  --moss: #a3bcae;
+  --line: rgba(242, 244, 236, 0.16);
+  --line-strong: rgba(242, 244, 236, 0.42);
+  --wash: rgba(242, 244, 236, 0.06);
+  --yellow: #ffcf33;
+  --red: #e5484d;
+  --ink-on-yellow: #1d1a08;
+  --display: "Big Shoulders", "Arial Narrow", "Roboto Condensed", sans-serif;
+  --body: "Barlow", "Segoe UI", system-ui, sans-serif;
+  --radius: 6px;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background-color: var(--turf);
+  /* mowing stripes */
+  background-image: repeating-linear-gradient(90deg, var(--turf) 0 8vw, var(--turf-stripe) 8vw 16vw);
+  background-attachment: fixed;
+  color: var(--chalk);
+  font-family: var(--body);
+  font-size: 16px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+h1, h2, h3 { font-family: var(--display); font-weight: 900; line-height: 1; margin: 0; letter-spacing: 0.01em; }
+a { color: var(--yellow); }
+button, input, select { font: inherit; color: inherit; }
+:focus-visible { outline: 3px solid var(--yellow); outline-offset: 2px; }
+.num { font-variant-numeric: tabular-nums; }
+.muted { color: var(--moss); }
+.hidden { display: none !important; }
+
+/* team identity: a vertical colour bar like a kit stripe */
+.kit { display: inline-block; width: 6px; align-self: stretch; min-height: 1.2em; border-radius: 2px; background: var(--c, var(--moss)); flex: none; }
+.dot { display: inline-block; width: 0.7em; height: 0.7em; border-radius: 50%; background: var(--c, var(--moss)); flex: none; }
+
+/* buttons */
+.btn {
+  appearance: none; border: 1px solid var(--line-strong); background: transparent;
+  padding: 0.7em 1.1em; border-radius: var(--radius); font-weight: 600; cursor: pointer;
+  min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 0.5em;
+}
+.btn:hover { background: var(--wash); }
+a.btn { text-decoration: none; color: var(--chalk); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn-primary { background: var(--yellow); color: var(--ink-on-yellow); border-color: var(--yellow); }
+.btn-primary:hover { background: #ffd95c; }
+.btn-danger { border-color: var(--red); color: #ffb3b5; }
+.btn-quiet { border-color: transparent; color: var(--moss); padding-inline: 0.6em; }
+.btn-block { width: 100%; }
+
+input[type=text], input[type=number], input[type=password], input:not([type]), select {
+  width: 100%; min-height: 44px; padding: 0.55em 0.75em; border-radius: var(--radius);
+  border: 1px solid var(--line-strong); background: var(--turf-deep); color: var(--chalk);
+}
+input[type=color] { width: 44px; height: 44px; padding: 2px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--turf-deep); }
+label.field { display: grid; gap: 0.3em; font-size: 0.9rem; color: var(--moss); }
+label.check { display: flex; align-items: center; gap: 0.6em; min-height: 44px; }
+label.check input { width: 20px; height: 20px; accent-color: var(--yellow); }
+
+/* event icons: ball and cards drawn in CSS */
+.ico { display: inline-block; flex: none; vertical-align: -0.1em; }
+.ico-goal { width: 0.95em; height: 0.95em; border-radius: 50%; background:
+  radial-gradient(circle at 50% 50%, #1d1d1d 0 22%, transparent 23%),
+  radial-gradient(circle at 18% 30%, #1d1d1d 0 12%, transparent 13%),
+  radial-gradient(circle at 82% 30%, #1d1d1d 0 12%, transparent 13%),
+  radial-gradient(circle at 30% 85%, #1d1d1d 0 12%, transparent 13%),
+  radial-gradient(circle at 70% 85%, #1d1d1d 0 12%, transparent 13%), var(--chalk); box-shadow: 0 0 0 1px rgba(0,0,0,.45); }
+.ico-yellow, .ico-red { width: 0.62em; height: 0.9em; border-radius: 2px; transform: rotate(8deg); }
+.ico-yellow { background: var(--yellow); }
+.ico-red { background: var(--red); }
+
+/* form guide */
+.form { display: inline-flex; gap: 3px; }
+.form i { width: 0.95em; height: 0.95em; border-radius: 2px; display: inline-block; }
+.form .W { background: #43c07a; }
+.form .D { background: var(--moss); }
+.form .L { background: var(--red); }
+
+.chip { display: inline-flex; align-items: center; gap: 0.35em; padding: 0.1em 0.55em; border-radius: 999px; font-size: 0.8rem; font-weight: 600; border: 1px solid var(--line-strong); white-space: nowrap; }
+.chip-live { background: var(--red); border-color: var(--red); color: #fff; }
+.chip-yellow { background: var(--yellow); border-color: var(--yellow); color: var(--ink-on-yellow); }
+
+/* toast */
+#toast { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); z-index: 60; max-width: min(92vw, 480px);
+  background: var(--chalk); color: var(--turf-deep); padding: 0.75em 1em; border-radius: var(--radius); font-weight: 600;
+  box-shadow: 0 6px 24px rgba(0,0,0,0.35); opacity: 0; pointer-events: none; transition: opacity .2s; }
+#toast.show { opacity: 1; }
+#toast.error { background: var(--red); color: #fff; }
+
+.conn { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--red); }
+.conn.on { background: #43c07a; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}

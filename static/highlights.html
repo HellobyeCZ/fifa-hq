@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f3d2e">
+<title>Highlights</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/css/base.css?v=2">
+<style>
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem clamp(1rem, 4vw, 2.5rem); border-bottom: 1px solid var(--line); background: var(--turf-deep); position: sticky; top: 0; z-index: 5; }
+  .top h1 { font-size: clamp(1.8rem, 4vw, 2.6rem); }
+  main { max-width: 1100px; margin: 0 auto; padding: 1.2rem clamp(1rem, 4vw, 2.5rem) 3rem; display: grid; gap: 2.4rem; }
+  h2 { font-size: clamp(1.6rem, 3.4vw, 2.2rem); margin-bottom: 0.8rem; }
+  .intro { color: var(--moss); max-width: 60ch; margin: -0.3rem 0 1rem; }
+
+  .clips { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 1.2rem; }
+  .clip { display: grid; gap: 0.5rem; }
+  .clip video { width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: var(--radius); }
+  .clip .cap { display: flex; align-items: center; gap: 0.5rem; font-weight: 600; }
+  .clip .cap .kit { min-height: 1.6em; }
+  .clip .sub { color: var(--moss); font-size: 0.9rem; }
+  .clip .acts { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+  .clip .votes { color: var(--moss); font-variant-numeric: tabular-nums; }
+  .clip.mine { outline: 2px solid var(--yellow); outline-offset: 6px; border-radius: var(--radius); }
+
+  article.match { border-top: 1px solid var(--line-strong); padding-top: 1rem; }
+  .mrow { display: grid; grid-template-columns: 1fr auto 1fr; gap: 1rem; align-items: center; }
+  .mrow .s { display: flex; gap: 0.6rem; align-items: stretch; min-width: 0; }
+  .mrow .s.away { flex-direction: row-reverse; text-align: right; }
+  .mrow .n { font-family: var(--display); font-weight: 900; font-size: clamp(1.3rem, 3vw, 2rem); line-height: 1; overflow-wrap: anywhere; }
+  .mrow .c { color: var(--moss); font-size: 0.9rem; }
+  .mrow .sc { font-family: var(--display); font-weight: 900; font-size: clamp(2rem, 5vw, 3.2rem); font-variant-numeric: tabular-nums; line-height: 1; text-align: center; }
+  .mrow .pens { display: block; font-family: var(--body); font-weight: 400; font-size: 0.85rem; color: var(--moss); }
+  .mlabel { color: var(--moss); margin-bottom: 0.4rem; display: flex; gap: 0.6rem; align-items: center; }
+  /* timeline: home events on the left, away on the right, minute in the middle */
+  ol.timeline { list-style: none; margin: 0.9rem 0 0; padding: 0; display: grid; gap: 0.25rem; }
+  ol.timeline li { display: grid; grid-template-columns: 1fr 3.2rem 1fr; align-items: center; gap: 0.6rem; min-height: 2rem; }
+  ol.timeline .min { text-align: center; color: var(--moss); font-variant-numeric: tabular-nums; border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
+  ol.timeline .h { display: flex; gap: 0.45rem; align-items: center; justify-content: flex-end; text-align: right; }
+  ol.timeline .a { display: flex; gap: 0.45rem; align-items: center; }
+  .mclips { margin-top: 1rem; }
+  .empty { color: var(--moss); max-width: 60ch; }
+</style>
+</head>
+<body>
+  <header class="top"><h1 id="t-name">Highlights</h1><span class="row" style="display:flex;gap:1rem;align-items:center"><a href="/archive">Archive</a><span class="conn" id="conn" title="Live connection"></span></span></header>
+  <main>
+    <section id="gott" class="hidden">
+      <h2>Goal of the tournament</h2>
+      <p class="intro">Vote for your favourite goal. One vote per phone, and you can change it until the end.</p>
+      <div class="clips" id="gott-clips"></div>
+    </section>
+    <section>
+      <h2>Matches</h2>
+      <div id="matches"></div>
+    </section>
+  </main>
+  <script src="/static/js/common.js?v=2"></script>
+  <script src="/static/js/highlights.js?v=2"></script>
+</body>
+</html>

@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f3d2e">
+<title>Phone control</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/css/base.css?v=2">
+<link rel="stylesheet" href="/static/css/hq.css?v=2">
+<style>
+  body { padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
+  main { max-width: 640px; margin: 0 auto; padding: 1rem; display: grid; gap: 1.6rem; }
+  /* bottom tabs */
+  nav.tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: grid; grid-template-columns: repeat(4, 1fr);
+    background: var(--turf-deep); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+  nav.tabs button { background: none; border: 0; min-height: 60px; color: var(--moss); font-weight: 600; cursor: pointer; border-top: 3px solid transparent; }
+  nav.tabs button[aria-current="page"] { color: var(--chalk); border-top-color: var(--yellow); }
+</style>
+</head>
+<body data-layout="phone">
+  <header class="hq-top">
+    <h1 id="t-name">FIFA HQ</h1>
+    <span class="conn" id="conn" title="Live connection"></span>
+  </header>
+  <main id="view"></main>
+  <nav class="tabs" id="tabs" aria-label="Sections">
+    <button data-tab="match">Match</button>
+    <button data-tab="fixtures">Fixtures</button>
+    <button data-tab="teams">Teams</button>
+    <button data-tab="share">Share</button>
+  </nav>
+
+  <dialog id="sheet">
+    <form method="dialog" id="sheet-form" class="stack">
+      <h2 id="sheet-title" style="font-size:1.6rem">Add event</h2>
+      <div class="seg" id="sheet-side"></div>
+      <div class="seg" id="sheet-type">
+        <label><input type="radio" name="type" value="goal" checked><span class="ico ico-goal"></span>Goal</label>
+        <label><input type="radio" name="type" value="yellow"><span class="ico ico-yellow"></span>Yellow</label>
+        <label><input type="radio" name="type" value="red"><span class="ico ico-red"></span>Red</label>
+      </div>
+      <label class="field">Player (optional)
+        <input name="player" list="players" autocomplete="off" maxlength="40" placeholder="e.g. Bellingham">
+      </label>
+      <label class="field">Minute (optional)
+        <input name="minute" type="number" inputmode="numeric" min="0" max="130">
+      </label>
+      <datalist id="players"></datalist>
+      <div class="grid2">
+        <button class="btn btn-primary" value="save" id="sheet-save">Save</button>
+        <button class="btn" value="cancel" formnovalidate style="order:-1">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="gate hidden" id="gate">
+    <form id="gate-form">
+      <h1>HQ</h1>
+      <p class="muted">Enter the PIN shown in the laptop's terminal window.</p>
+      <input id="gate-pin" type="password" inputmode="numeric" autocomplete="off" maxlength="12" aria-label="PIN" required>
+      <button class="btn btn-primary btn-block">Unlock</button>
+    </form>
+  </div>
+
+  <script src="/static/js/common.js?v=2"></script>
+  <script src="/static/js/hq.js?v=4"></script>
+</body>
+</html>
