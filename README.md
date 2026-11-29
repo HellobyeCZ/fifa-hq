@@ -69,23 +69,38 @@ The nine Andel tournaments from June 2023 to April 2026 were imported from their
 
 Each file is checked against what the spreadsheet itself calculated (tables, the +/- extra-time corrections, bracket winners, the final) and isn't saved if anything disagrees. Player names are merged in `app/players.py` (Jakub 2 = Jakub2, Marco1 = Marco, Martin2 = Martin). Restart the app after an import.
 
-## API for the capture agent (next phase)
+## Capture agent (Mac)
+
+Reads the score straight from the PS4 picture, logs each goal on the live match (as an "auto" goal, provisional until you confirm the result on `/hq`) and attaches a 23-second clip of it: 15 seconds before the goal to 8 after. The clip plays as a replay on `/screen` and appears on `/highlights`.
+
+Setup: PS4 (HDCP off) → AVerMedia GC311G2 → HDMI out to the TV, USB to the MacBook. In EA FC keep **Time/Score Display** on. You also need ffmpeg: `brew install ffmpeg`.
+
+1. Start FIFA HQ as usual (`bash start-mac.command`).
+2. In a second Terminal window: `bash start-capture.command`. The first time, macOS asks to allow camera and microphone access for Terminal: allow it.
+3. Kick off on `/hq` as usual. The agent only logs goals while a match is live. If someone already tapped the goal, it doesn't add a second one, it just attaches the clip.
+
+How it reads the score: the Mac's built-in text recognition (the Live Text engine) reads the clock and the two scores from the top-left corner twice a second. It works with any league's score display. A new score counts only when it goes up by exactly one and holds for 3 seconds. The goal moment is when the display disappeared for the celebration.
+
+Useful commands:
+
+```
+.venv/bin/python -m capture.agent --list-devices
+.venv/bin/python -m capture.calibrate                    # one frame from the card: saves calibration.png and prints what it reads
+.venv/bin/python -m capture.agent --file recording.mp4   # run on a recording instead of the card
+```
+
+Settings go in a `"capture"` section of `data/config.json`, for example `{"capture": {"device": "GC311", "crop": [0, 0, 0.22, 0.18]}}`. `crop` is the part of the picture with the score display (x, y, width, height as fractions); check it with `capture.calibrate` on the real 1080p picture. Not yet: naming the scorer and reading cards.
+
+### API it uses
 
 Every write needs the header `X-PIN: <pin>`.
 
 | Call | Use |
 |---|---|
 | `GET /api/live` | The match being played, with teams, clubs and events |
-| `POST /api/live/score` `{"home_goals":1,"away_goals":0,"clock":"23:10"}` | Sync the score and clock read from the screen |
-| `POST /api/live/events` `{"type":"goal","side":"home","player":"Haaland","minute":23,"source":"auto"}` | Add a goal, yellow or red card. A goal also adds 1 to the score. |
-| `POST /api/events/{id}/clip` `{"file":"goal_123.mp4"}` | Attach a clip already saved in `data/clips/`. The big screen plays it as a replay, and it appears on `/highlights`. |
-
-Example:
-
-```
-curl -X POST localhost:8000/api/live/events -H "X-PIN: 1234" -H "Content-Type: application/json" \
-  -d '{"type":"goal","side":"home","player":"Haaland","minute":23,"source":"auto"}'
-```
+| `POST /api/live/events` `{"type":"goal","side":"home","minute":23,"source":"auto"}` | Add a goal, yellow or red card. A goal also adds 1 to the score. |
+| `POST /api/events/{id}/clip` `{"file":"goal_123.mp4"}` | Attach a clip already saved in `data/clips/`. |
+| `POST /api/live/score` `{"home_goals":1,"away_goals":0,"clock":"23:10"}` | Set the score and clock directly (not used by the agent). |
 
 Clips should be H.264 MP4 so every browser can play them. Add `?replays=off` to the `/screen` address to turn replays off on that screen.
 
@@ -102,6 +117,8 @@ Plays hundreds of simulated tournaments (every format, 2 to 20 teams) through to
 .venv/bin/python -m tests.test_scoring
 .venv/bin/python -m tests.test_archive
 .venv/bin/python -m tests.test_importer
+.venv/bin/python -m tests.test_teams
+.venv/bin/python -m tests.test_capture
 ```
 
 `test_importer` reads the nine spreadsheets from `~/Downloads` and skips if they're not there. Set `FIFA_HQ_DATA=/some/folder` to run the app on a separate data folder for testing.

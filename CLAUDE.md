@@ -42,14 +42,13 @@ Local tournament app for 2v2 EA FC 24 couch tournaments on PS4. Fixed pairs, one
 
 Turf green background with mowing stripes, chalk white text, referee-card yellow and red as the only accents. Fonts: Big Shoulders Display (headings, scores) and Barlow (body). Tokens are in `static/css/base.css`. Keep copy plain and in sentence case.
 
-## Next phase: capture agent (not built yet)
+## Capture agent (`capture/`, macOS)
 
-Goal: read the live score from the PS4 picture and cut highlight clips automatically.
+`python -m capture.agent` (or `start-capture.command`). Design: `docs/superpowers/specs/2026-11-29-capture-agent-design.md`.
 
-- Hardware: PS4 (HDCP off) to AVerMedia StreamLine MINI+ GC311G2 capture card with HDMI loop-out to the TV, USB to the MacBook. The card shows up as a webcam (UVC).
-- EA FC 24 settings to fix for the whole tournament: Time/Score Display on, Score Clock Dropdown on, one camera angle, one half length.
-- Tier 1, every frame at 2 to 5 fps: crop the score bug (top left), read digits with OpenCV template matching, classify state (in play, replay, menu). Accept a score change only if it holds 3 to 4 seconds with the clock running.
-- Tier 2, on triggers (score change, dropdown overlay, full time): send 2 or 3 frames to a vision LLM with both squads, get JSON `{event, team, player, minute, card}`.
-- Clips: ffmpeg records 2-second segments continuously with the hardware encoder (VideoToolbox on the Mac); on a goal, join segments from about 20 s before to 10 s after into `data/clips/<name>.mp4` (H.264), then attach it.
-- The agent talks to the existing API with the `X-PIN` header: `GET /api/live`, `POST /api/live/score`, `POST /api/live/events` (with `"source": "auto"`), `POST /api/events/{id}/clip`. Results stay provisional until confirmed on `/hq`.
-- Calibrate crop regions from real 1080p screenshots of the score bug, a goal overlay, a card and the full-time screen before writing templates.
+- One ffmpeg process: the capture card (avfoundation, default name "GC311") or `--file`, written as 2 s H.264 segments (VideoToolbox) with a CSV segment list into `data/segments/<run>/`, plus the score corner (crop, default top-left 22% x 18%) piped out as BGRA at 2 fps.
+- `capture/vision.py`: macOS Vision text recognition (pyobjc). `capture/scorebug.py`: boxes → clock and scores (right half: top = home, bottom = away). `capture/tracker.py`: a goal = exactly +1 on one side held 3 s; goal time = start of the last hidden stretch of the display (celebration); implausible clocks are ignored.
+- All timing is stream time (frame number / fps), so `--file` runs faster than real time and behaves the same.
+- `capture/agent.py`: `decide()` posts an auto goal, or attaches the clip to a goal already tapped by hand; clips are cut once the stream passes goal + 8 s (`data/clips/m<match>_<h>-<a>_<n>.mp4`), then attached.
+- Tests: `tests/test_capture.py` (recorded Vision output from `_testFootage/`, no Vision/ffmpeg/server needed). End to end: scratch FIFA HQ on :8010 with a live match, then `--file "_testFootage/EA Sports FC 24 - PS4 Slim gameplay.mp4" --server http://localhost:8010` → 5 goals (away, home, home, away, away) ending 2–3, each with a clip.
+- Not built yet: naming scorers / cards with a vision AI model (tier 2), Windows.

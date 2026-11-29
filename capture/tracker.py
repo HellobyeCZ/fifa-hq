@@ -1,0 +1,99 @@
+"""Decide when the score really changed, and when the goal happened.
+
+A goal is a score exactly one higher on one side than the accepted score, read for at least `hold_seconds`
+and `min_reads` readings. The display is hidden during celebrations and replays, so the goal itself is at the
+start of the last hidden stretch (at least `min_gap` long) since the old score was last seen.
+"""
+from dataclasses import dataclass
+
+from .scorebug import Reading
+
+
+@dataclass(frozen=True)
+class Goal:
+    side: str            # home | away
+    home: int            # score after the goal
+    away: int
+    goal_time: float     # stream seconds when the goal happened (best estimate)
+    minute: int | None   # match minute as FC shows it
+    detected_at: float   # stream seconds when the new score was accepted
+
+
+class ScoreTracker:
+    def __init__(self, hold_seconds=3.0, min_reads=3, min_gap=3.0, fallback_lead=10.0):
+        self.hold, self.min_reads, self.min_gap, self.lead = hold_seconds, min_reads, min_gap, fallback_lead
+        self.reset(None, None)
+
+    def reset(self, home, away) -> None:
+        """Start from a known score (a new match kicked off), or from nothing (None, None)."""
+        self.base = (home, away) if home is not None and away is not None else None
+        self.cand, self.cand_first, self.cand_reads = None, 0.0, 0
+        self.last_seen_base = float("-inf")
+        self.hidden_since = None
+        self.gaps: list[tuple[float, float]] = []
+        self.clocks: list[tuple[float, int]] = []
+        self.last_clock: int | None = None
+        self.odd_clocks: list[int] = []
+
+    def _held(self, t) -> bool:
+        return self.cand_reads >= self.min_reads and t - self.cand_first >= self.hold
+
+    def _see(self, t, score) -> bool:
+        if score != self.cand:
+            self.cand, self.cand_first, self.cand_reads = score, t, 1
+        else:
+            self.cand_reads += 1
+        return self._held(t)
+
+    def _clock_ok(self, secs: int | None) -> bool:
+        """A clock that jumps implausibly (71:57 read as 11:57) is ignored, unless three readings in a row agree."""
+        if secs is None:
+            return False
+        if self.last_clock is None or self.last_clock - 60 <= secs <= self.last_clock + 900:
+            self.last_clock, self.odd_clocks = secs, []
+            return True
+        if self.odd_clocks and not self.odd_clocks[-1] <= secs <= self.odd_clocks[-1] + 60:
+            self.odd_clocks = []
+        self.odd_clocks.append(secs)
+        if len(self.odd_clocks) >= 3:
+            self.last_clock, self.odd_clocks = secs, []
+            return True
+        return False
+
+    def feed(self, t: float, r: Reading) -> Goal | None:
+        if not r.visible:
+            if self.hidden_since is None:
+                self.hidden_since = t
+            return None
+        if self.hidden_since is not None:
+            if t - self.hidden_since >= self.min_gap:
+                self.gaps.append((self.hidden_since, t))
+                self.gaps = [g for g in self.gaps if g[1] > t - 900]
+            self.hidden_since = None
+        if self._clock_ok(r.clock_seconds):
+            self.clocks.append((t, r.clock_seconds))
+            self.clocks = self.clocks[-2000:]
+        if r.home is None or r.away is None:
+            return None
+        score = (r.home, r.away)
+
+        if self.base is None:  # no known score yet: take the first one that holds
+            if self._see(t, score):
+                self.base, self.last_seen_base, self.cand = score, t, None
+            return None
+        if score == self.base:
+            self.last_seen_base, self.cand = t, None
+            return None
+        dh, da = score[0] - self.base[0], score[1] - self.base[1]
+        if (dh, da) not in ((1, 0), (0, 1)):
+            return None  # a misread or a stat in the display: ignore it
+        if not self._see(t, score):
+            return None
+
+        gaps = [g for g in self.gaps if g[0] >= self.last_seen_base and g[1] <= self.cand_first + 0.001]
+        goal_time = gaps[-1][0] if gaps else self.cand_first - self.lead
+        before = [c for ts, c in self.clocks if ts <= goal_time and c is not None]
+        minute = before[-1] // 60 + 1 if before else None
+        goal = Goal("home" if dh else "away", score[0], score[1], goal_time, minute, t)
+        self.base, self.last_seen_base, self.cand = score, t, None
+        return goal
