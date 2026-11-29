@@ -204,6 +204,7 @@ async def lifespan(_app):
     for ip in lan_ips():
         print(f"    Big screen:        http://{ip}:{port}/screen")
         print(f"    Highlights:        http://{ip}:{port}/highlights")
+        print(f"    Highlights reel:   http://{ip}:{port}/reel")
         print(f"    Archive:           http://{ip}:{port}/archive")
         print(f"    Phone control:     http://{ip}:{port}/remote\n")
     print(f"    HQ PIN: {CFG['pin']}   (change it in data/config.json)\n")
@@ -251,6 +252,11 @@ def screen_page():
 @app.get("/highlights", include_in_schema=False)
 def highlights_page():
     return page("highlights.html")
+
+
+@app.get("/reel", include_in_schema=False)
+def reel_page():
+    return page("reel.html")
 
 
 @app.get("/archive", include_in_schema=False)
@@ -587,6 +593,7 @@ async def api_result(match_id: int, body: ResultIn):
                      "status='confirmed', started_at=COALESCE(started_at, ?), ended_at=COALESCE(ended_at, ?) WHERE id=?",
                      (body.home_goals, body.away_goals, pen_h, pen_a, decided, note, now, now, match_id))
         conn.execute("UPDATE events SET status='confirmed' WHERE match_id=?", (match_id,))
+        scoring.ensure_goal_events(conn, match_id)  # one event per goal, so each can be given a scorer
         engine.resolve(conn)
     await changed({"type": "result", "match_id": match_id})
     return {"ok": True}
@@ -594,7 +601,7 @@ async def api_result(match_id: int, body: ResultIn):
 
 
 class TallyIn(BaseModel):
-    goals: dict[str, dict[str, int]] = Field(default_factory=dict)
+    goals: dict[str, dict[str, int]] | None = None   # None: red cards only
     reds: dict[str, dict[str, int]] = Field(default_factory=dict)
 
 
@@ -610,7 +617,7 @@ def _check_tally(part: dict[str, dict[str, int]]):
 @app.put("/api/matches/{match_id}/tally", dependencies=[Depends(require_pin)])
 async def api_tally(match_id: int, body: TallyIn):
     get_match(match_id)
-    _check_tally(body.goals)
+    _check_tally(body.goals or {})
     _check_tally(body.reds)
     try:
         scoring.apply_tally(conn, match_id, body.goals, body.reds)

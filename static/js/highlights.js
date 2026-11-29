@@ -5,6 +5,7 @@
   let voter = store.get("hq_voter");
   if (!voter) { voter = Math.random().toString(36).slice(2) + Date.now().toString(36); store.set("hq_voter", voter); }
   let myVote = parseInt(store.get("hq_vote") || "0", 10);
+  const reel = HQ.Reel(document.getElementById("reel"));
 
   const kit = (side) => `<span class="kit" style="--c:${esc(sideColor(side))}"></span>`;
 
@@ -50,7 +51,8 @@
       el.textContent = `${n} vote${n === 1 ? "" : "s"}`;
     });
     if (sig === lastSig && !force) return;
-    if ([...document.querySelectorAll("video")].some((v) => !v.paused && !v.ended)) { pending = true; return; }
+    // don't re-render under someone watching a clip (the reel keeps playing on its own)
+    if ([...document.querySelectorAll("video:not(.reel-video)")].some((v) => !v.paused && !v.ended)) { pending = true; return; }
     lastSig = sig;
     pending = false;
 
@@ -66,7 +68,12 @@
   }
 
   async function refresh() {
-    try { st = await HQ.api("/api/state"); render(); } catch (e) { HQ.toast(e.message, true); }
+    try {
+      st = await HQ.api("/api/state");
+      reel.update(st);
+      document.getElementById("reel-sec").classList.toggle("hidden", !reel.count());
+      render();
+    } catch (e) { HQ.toast(e.message, true); }
   }
 
   document.addEventListener("click", async (e) => {
@@ -81,8 +88,9 @@
       lastSig = "";
     } catch (err) { HQ.toast(err.message, true); }
   });
-  document.addEventListener("pause", () => pending && render(true), true);
-  document.addEventListener("ended", () => pending && render(true), true);
+  const notReel = (e) => !(e.target.classList && e.target.classList.contains("reel-video"));
+  document.addEventListener("pause", (e) => notReel(e) && pending && render(true), true);
+  document.addEventListener("ended", (e) => notReel(e) && pending && render(true), true);
 
   HQ.live((msg) => { if (msg.type === "state") refresh(); }, (on) => document.getElementById("conn").classList.toggle("on", on));
 })();

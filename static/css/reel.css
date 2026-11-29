@@ -1,0 +1,16 @@
+/* Highlights reel (used by /reel and /highlights) */
+.reel { position: relative; background: #000; border-radius: var(--radius); overflow: hidden; aspect-ratio: 16 / 9; width: 100%; }
+.reel video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+.reel-cap { position: absolute; left: 0; bottom: 3.2rem; display: flex; gap: 0.7rem; align-items: stretch; max-width: 85%;
+  padding: 0.6rem 1rem 0.6rem 0.8rem; background: rgba(10, 45, 33, 0.88); border-radius: 0 var(--radius) var(--radius) 0; }
+.reel-cap .kit { min-height: 2.4em; width: 7px; }
+.reel-cap .who { display: block; font-family: var(--display); font-weight: 900; font-size: clamp(1.3rem, 3vw, 2.6rem); line-height: 1; }
+.reel-cap .what { display: block; color: var(--moss); font-size: clamp(0.8rem, 1.4vw, 1.1rem); margin-top: 0.25rem; }
+.reel-bar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 0.3rem; align-items: center; padding: 0.4rem 0.6rem;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.75)); opacity: 0.25; transition: opacity 0.2s; }
+.reel:hover .reel-bar, .reel:focus-within .reel-bar { opacity: 1; }
+.reel-b { background: rgba(10, 45, 33, 0.8); border: 1px solid var(--line-strong); color: var(--chalk); border-radius: var(--radius);
+  min-height: 40px; min-width: 44px; padding: 0 0.7rem; font-weight: 600; cursor: pointer; }
+.reel-n { color: var(--moss); margin: 0 0.4rem; margin-right: auto; }
+.reel-empty { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 1rem; color: var(--moss); margin: 0; }
+@media (hover: none) { .reel-bar { opacity: 1; } }

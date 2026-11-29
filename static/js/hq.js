@@ -84,47 +84,68 @@
     </div>`;
   }
 
-  // ------------------------------------------------------------------ scorer and red-card tally
+  // ------------------------------------------------------------------ scorers (one per goal) and red cards
   const OWN = "own goal";
   const same = (a, b) => (a || "").trim().toLowerCase() === (b || "").trim().toLowerCase();
-  function tallyNames(m, side, type) {
-    const names = [...((m[side].team && m[side].team.players) || [])];
-    m.events.filter((e) => e.side === side && e.type === type && e.player && !same(e.player, OWN))
-      .forEach((e) => { if (!names.some((n) => same(n, e.player))) names.push(e.player); });
-    if (type === "goal") names.push(OWN);
-    return names;
-  }
-  const tallyKey = (m, type, side, name) => `tl${m.id}:${type}:${side}:${name.toLowerCase()}`;
-  function tallyCount(m, type, side, name) {
-    const k = tallyKey(m, type, side, name);
-    if (k in drafts) return parseInt(drafts[k], 10) || 0;
-    return m.events.filter((e) => e.side === side && e.type === type && same(e.player, name)).length;
-  }
-  const sideGoals = (m, side) => (side === "home" ? m.home_goals : m.away_goals);
-  const assigned = (m, side) => tallyNames(m, side, "goal").reduce((n, p) => n + tallyCount(m, "goal", side, p), 0);
-  const tallyDone = (m) => ["home", "away"].every((s) => assigned(m, s) === sideGoals(m, s));
+  const goalEvents = (m) => m.events.filter((e) => e.type === "goal")
+    .sort((a, b) => (a.minute ?? 999) - (b.minute ?? 999) || a.created_at - b.created_at || a.id - b.id);
 
-  function tallyForm(m) {
-    const step = (type, side, name) => {
-      const n = tallyCount(m, type, side, name);
-      const label = name === OWN ? "Own goal" : name;
-      return `<div class="tl-row"><span>${esc(label)}</span>
-        <button class="btn btn-quiet tl-b" data-act="tl" data-id="${m.id}" data-type="${type}" data-side="${side}" data-name="${esc(name)}" data-d="-1" aria-label="One less for ${esc(label)}" ${n ? "" : "disabled"}>−</button>
-        <span class="tl-n num">${n}</span>
-        <button class="btn btn-quiet tl-b" data-act="tl" data-id="${m.id}" data-type="${type}" data-side="${side}" data-name="${esc(name)}" data-d="1" aria-label="One more for ${esc(label)}">+</button></div>`;
-    };
-    const sideBlock = (side) => {
-      const s = m[side], goals = sideGoals(m, side), got = assigned(m, side);
-      return `<div class="tl-side"><div class="tl-head">${kit(s)}<b>${esc(sideName(s))}</b><span class="muted">${got} of ${goals} goal${goals === 1 ? "" : "s"}</span></div>
-        ${goals || got ? tallyNames(m, side, "goal").map((p) => step("goal", side, p)).join("") : `<p class="muted">No goals.</p>`}
-        <div class="tl-sub">Red cards</div>${tallyNames(m, side, "red").map((p) => step("red", side, p)).join("") || `<p class="muted">Name the players on the Teams tab to count red cards.</p>`}</div>`;
-    };
-    const done = tallyDone(m);
-    const total = m.home_goals + m.away_goals, got = assigned(m, "home") + assigned(m, "away");
-    return `<div class="stack tally">${sideBlock("home")}${sideBlock("away")}
-      ${done ? `<button class="btn btn-primary btn-block" data-act="save-tally" data-id="${m.id}">Save scorers</button>`
-        : `<p class="muted">${got} of ${total} goals assigned. The scorers need to add up to the score.</p>`}</div>`;
+  // Who could have scored a goal for this side: the pair's players, anyone already named for that side, an own goal.
+  function scorerOptions(m, side) {
+    const names = [...((m[side].team && m[side].team.players) || [])];
+    m.events.filter((e) => e.side === side && e.type === "goal" && e.player && !same(e.player, OWN))
+      .forEach((e) => { if (!names.some((n) => same(n, e.player))) names.push(e.player); });
+    return [...names, OWN];
   }
+
+  function scorersForm(m) {
+    const goals = goalEvents(m);
+    const missing = m.home_goals + m.away_goals - goals.length;
+    const rows = goals.map((e) => {
+      const s = m[e.side];
+      const opts = scorerOptions(m, e.side).map((p) => {
+        const on = same(e.player, p);
+        return `<button class="btn sg-opt${on ? " on" : ""}" data-act="pick" data-id="${e.id}" data-player="${esc(on ? "" : p)}"
+          aria-pressed="${on}">${esc(p === OWN ? "Own goal" : p)}</button>`;
+      }).join("");
+      return `<div class="sg-row"><span class="sg-min num">${minute(e) || "–"}</span>${kit(s)}
+        <span class="sg-team">${esc(sideName(s, true))}</span><div class="sg-opts">${opts}</div>
+        ${e.clip_url ? `<a class="btn btn-quiet sg-clip" href="${esc(e.clip_url)}" target="_blank" rel="noopener">Clip</a>` : ""}</div>`;
+    }).join("");
+    const named = goals.filter((e) => e.player).length;
+    return `<div class="stack scorers">
+      ${goals.length ? `<p class="muted">${named} of ${goals.length} goal${goals.length === 1 ? "" : "s"} named. Tap the scorer of each goal.</p>${rows}` : `<p class="muted">No goals.</p>`}
+      ${missing > 0 ? `<p class="muted">${missing} goal${missing === 1 ? " isn't" : "s aren't"} logged yet; ${missing === 1 ? "it appears" : "they appear"} here once the result is confirmed.</p>` : ""}
+      ${redsForm(m)}</div>`;
+  }
+
+  // Red cards are counted per player, like the old "biggest sinner" sheet.
+  const redNames = (m, side) => {
+    const names = [...((m[side].team && m[side].team.players) || [])];
+    m.events.filter((e) => e.side === side && e.type === "red" && e.player)
+      .forEach((e) => { if (!names.some((n) => same(n, e.player))) names.push(e.player); });
+    return names;
+  };
+  const redKey = (m, side, name) => `rd${m.id}:${side}:${name.toLowerCase()}`;
+  function redCount(m, side, name) {
+    const k = redKey(m, side, name);
+    if (k in drafts) return parseInt(drafts[k], 10) || 0;
+    return m.events.filter((e) => e.side === side && e.type === "red" && same(e.player, name)).length;
+  }
+  function redsForm(m) {
+    const rows = ["home", "away"].flatMap((side) => redNames(m, side).map((p) => {
+      const n = redCount(m, side, p);
+      return `<div class="tl-row"><span>${esc(p)} <small class="muted">${esc(sideName(m[side], true))}</small></span>
+        <button class="btn btn-quiet tl-b" data-act="red" data-id="${m.id}" data-side="${side}" data-name="${esc(p)}" data-d="-1" aria-label="One less red card for ${esc(p)}" ${n ? "" : "disabled"}>−</button>
+        <span class="tl-n num">${n}</span>
+        <button class="btn btn-quiet tl-b" data-act="red" data-id="${m.id}" data-side="${side}" data-name="${esc(p)}" data-d="1" aria-label="One more red card for ${esc(p)}">+</button></div>`;
+    })).join("");
+    if (!rows) return "";
+    const changed = Object.keys(drafts).some((k) => k.startsWith(`rd${m.id}:`));
+    return `<details class="reds"${changed ? " open" : ""}><summary>Red cards</summary>${rows}
+      ${changed ? `<button class="btn btn-block" data-act="save-reds" data-id="${m.id}">Save red cards</button>` : ""}</details>`;
+  }
+  const needsScorers = (m) => m.events.filter((e) => e.type === "goal" && e.player).length < m.home_goals + m.away_goals;
 
   // ------------------------------------------------------------------ Match tab
   function renderMatch() {
@@ -146,11 +167,10 @@
           : `<button class="btn btn-primary" style="margin-top:.6rem" data-act="archive">Archive this tournament</button>`}</section>`;
     }
     const last = byId[st.recent_ids[0]];
-    if (last && !live && !fin && !skipTally.has(last.id) && last.home_goals + last.away_goals > 0
-        && last.events.filter((e) => e.type === "goal" && e.player).length < last.home_goals + last.away_goals) {
+    if (last && !live && !fin && !skipTally.has(last.id) && needsScorers(last)) {
       html += `<section class="panel"><div class="row"><span class="chip">Last result</span><span class="label">${esc(last.label)}</span>
         <button class="btn btn-quiet" style="margin-left:auto" data-act="skip-tally" data-id="${last.id}">Skip</button></div>
-        ${matchHead(last, true)}<h3>Who scored?</h3>${tallyForm(last)}</section>`;
+        ${matchHead(last, true)}<h3>Who scored?</h3>${scorersForm(last)}</section>`;
     }
     if (live) html += liveView(live);
     else if (fin) html += confirmView(fin);
@@ -189,7 +209,7 @@
       ${matchHead(m, true)}
       <h3>Confirm the result</h3>
       ${resultForm(m, `cf${m.id}`, "Confirm result")}
-      <h3>Scorers</h3>${tallyForm(m)}
+      <h3>Scorers</h3>${scorersForm(m)}
       <h3>Events</h3>${eventsList(m)}
       <button class="btn btn-quiet" style="margin-top:.6rem" data-act="resume" data-id="${m.id}">Back to live</button>
     </section>`;
@@ -242,7 +262,7 @@
         <details><summary>Enter the result without live tracking</summary>${resultForm(m, `fx${m.id}`, "Save result")}</details>`;
     }
     return `${resultForm(m, `fx${m.id}`, "Save corrected result")}
-      <h3>Scorers</h3>${tallyForm(m)}
+      <h3>Scorers</h3>${scorersForm(m)}
       ${m.events.length ? `<details><summary>Events (${m.events.length})</summary>${eventsList(m)}</details>` : ""}
       <button class="btn btn-danger" data-act="reset-match" data-id="${m.id}">Reset match to not played</button>`;
   }
@@ -372,6 +392,7 @@
       <div class="shares">
       ${item("/screen", "Big screen", "Standings, live score and replays. Open it on the second screen.")}
       ${item("/highlights", "Highlights", "Clips, match timelines and the goal of the tournament vote. For everyone.")}
+      ${item("/reel", "Highlights reel", "Every goal clip back to back, on a loop. For a TV or any spare screen.")}
       ${item("/archive", "Archive", "Past tournaments and all-time stats.")}
       ${item("/hq", "Control", "Run the tournament from a laptop or computer. Needs the PIN.")}
       ${item("/remote", "Phone control", "The same controls laid out for a phone, if you ever want them. Needs the PIN.")}
@@ -505,19 +526,21 @@
         }
         break;
       }
-      case "tl": {
-        const k = tallyKey(m, b.dataset.type, b.dataset.side, b.dataset.name);
-        drafts[k] = String(Math.max(0, Math.min(99, tallyCount(m, b.dataset.type, b.dataset.side, b.dataset.name) + parseInt(b.dataset.d, 10))));
+      case "pick": {
+        const player = b.dataset.player;
+        await act(() => api(`/api/events/${id}`, { method: "PATCH", body: { player } }), player ? `Goal: ${player === OWN ? "own goal" : player}` : "Scorer cleared");
+        break;
+      }
+      case "red": {
+        const k = redKey(m, b.dataset.side, b.dataset.name);
+        drafts[k] = String(Math.max(0, Math.min(9, redCount(m, b.dataset.side, b.dataset.name) + parseInt(b.dataset.d, 10))));
         render();
         break;
       }
-      case "save-tally": {
-        const body = { goals: { home: {}, away: {} }, reds: { home: {}, away: {} } };
-        for (const side of ["home", "away"]) {
-          tallyNames(m, side, "goal").forEach((p) => { body.goals[side][p] = tallyCount(m, "goal", side, p); });
-          tallyNames(m, side, "red").forEach((p) => { body.reds[side][p] = tallyCount(m, "red", side, p); });
-        }
-        if (await act(() => api(`/api/matches/${id}/tally`, { method: "PUT", body }), "Scorers saved")) clearDrafts(`tl${id}:`);
+      case "save-reds": {
+        const reds = { home: {}, away: {} };
+        for (const side of ["home", "away"]) redNames(m, side).forEach((p) => { reds[side][p] = redCount(m, side, p); });
+        if (await act(() => api(`/api/matches/${id}/tally`, { method: "PUT", body: { goals: null, reds } }), "Red cards saved")) clearDrafts(`rd${id}:`);
         break;
       }
       case "skip-tally": skipTally.add(id); render(); break;

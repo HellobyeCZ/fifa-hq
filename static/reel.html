@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000000">
+<title>Highlights reel</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/css/base.css?v=2">
+<link rel="stylesheet" href="/static/css/reel.css?v=1">
+<style>
+  html, body { height: 100%; background: #000; }
+  body { display: grid; place-items: center; overflow: hidden; }
+  #reel { width: min(100vw, calc(100vh * 16 / 9)); border-radius: 0; }
+  .reel-cap { bottom: 4.5rem; }
+</style>
+</head>
+<body>
+  <div id="reel"></div>
+  <script src="/static/js/common.js?v=2"></script>
+  <script src="/static/js/reel.js?v=2"></script>
+  <script>
+    (() => {
+      const reel = HQ.Reel(document.getElementById("reel"), { fullscreen: true });
+      const refresh = async () => {
+        try { const st = await HQ.api("/api/state"); document.title = `${st.tournament.name}: highlights reel`; reel.update(st); } catch (e) { /* retried on the next message */ }
+      };
+      HQ.live((msg) => { if (msg.type === "state") refresh(); });
+    })();
+  </script>
+</body>
+</html>

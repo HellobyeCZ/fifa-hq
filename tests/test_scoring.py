@@ -153,7 +153,25 @@ def test_tally_confirmed_status():
     assert {e["status"] for e in conn.execute("SELECT status FROM events")} == {"confirmed"}
 
 
-TESTS = [test_check_result_rules, test_tally_fills_unnamed_goals, test_tally_creates_missing_goals,
+def test_ensure_goal_events():
+    conn, mid = finished_match(2, 1)
+    add_ev(conn, mid, "home", player="Kuba", minute=10, t=1)
+    added = scoring.ensure_goal_events(conn, mid)
+    assert added == 2
+    evs = goals(conn, mid)
+    assert sorted((e["side"], e["player"]) for e in evs) == [("away", ""), ("home", ""), ("home", "Kuba")]
+    assert score(conn, mid) == (2, 1)
+    assert scoring.ensure_goal_events(conn, mid) == 0  # nothing more to add
+
+
+def test_tally_reds_only():
+    conn, mid = finished_match(2, 1)  # no goal events, so a goals tally would be refused
+    scoring.apply_tally(conn, mid, None, {"home": {"Kuba": 1}})
+    assert conn.execute("SELECT COUNT(*) FROM events WHERE type='red' AND player='Kuba'").fetchone()[0] == 1
+    assert goals(conn, mid) == []
+
+
+TESTS = [test_ensure_goal_events, test_tally_reds_only, test_check_result_rules, test_tally_fills_unnamed_goals, test_tally_creates_missing_goals,
          test_tally_keeps_named_clip, test_tally_own_goal, test_tally_wrong_sum, test_tally_refuses_extra_events,
          test_tally_reds, test_tally_not_started, test_tally_confirmed_status]
 

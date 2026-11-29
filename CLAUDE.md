@@ -24,6 +24,8 @@ Local tournament app for 2v2 EA FC 24 couch tournaments on PS4. Fixed pairs, one
   - `screen.html` + `js/screen.js`: big-screen display, goal takeovers, replay player.
   - `highlights.html` + `js/highlights.js`: timelines, clips, goal of the tournament vote.
   - `archive.html` + `js/archive.js`: past tournaments and all-time stats, read-only.
+  - `reel.html` + `js/reel.js` + `css/reel.css`: the highlights reel (`HQ.Reel(root)`, `update(state)`), every goal clip on a loop; also embedded at the top of `/highlights`.
+- Scorers are named per goal event (`PATCH /api/events/{id}` with `player`; "own goal" is credited to the side that benefits). Confirming a result calls `scoring.ensure_goal_events` so a typed-in result has one goal event per goal. Red cards are counted per player with `PUT /api/matches/{id}/tally` and `"goals": null`.
   - `js/common.js`: API helper (sends `X-PIN`), live WebSocket with reconnect, shared helpers.
 
 ## Key concepts

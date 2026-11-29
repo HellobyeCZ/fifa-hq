@@ -94,3 +94,14 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
 .gate form { width: min(320px, 100%); display: grid; gap: 0.9rem; text-align: center; }
 .gate h1 { font-size: 2.6rem; }
 .gate input { text-align: center; font-size: 2rem; letter-spacing: 0.4em; font-family: var(--display); font-weight: 900; }
+
+/* scorer of each goal */
+.sg-row { display: grid; grid-template-columns: 2.6rem auto minmax(3rem, auto) 1fr auto; gap: 0.5rem; align-items: center; padding: 0.35rem 0; border-bottom: 1px solid var(--line); }
+.sg-min { color: var(--moss); }
+.sg-row .kit { min-height: 1.8em; }
+.sg-team { font-weight: 600; white-space: nowrap; }
+.sg-opts { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.sg-opt { min-height: 40px; padding: 0.35em 0.8em; font-weight: 500; }
+.sg-opt.on { background: var(--chalk); color: var(--turf-deep); border-color: var(--chalk); font-weight: 600; }
+.sg-clip { min-height: 40px; }
+details.reds summary { padding: 0.4rem 0; }

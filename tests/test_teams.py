@@ -41,6 +41,18 @@ def test_club_is_a_team_setting():
     assert {t["name"]: t["club"] for t in data["teams"]}["Kuba & Petr"] == "Ajax"
 
 
+def test_confirm_creates_goal_events():
+    """A result typed in without live tracking gets one goal event per goal, so each can be given a scorer."""
+    m = main.build_state()["matches"][0]
+    run(main.api_reset_match(m["id"]))  # back to not played, no events
+    run(main.api_result(m["id"], main.ResultIn(home_goals=2, away_goals=1)))
+    evs = main.conn.execute("SELECT side FROM events WHERE match_id=? AND type='goal'", (m["id"],)).fetchall()
+    assert sorted(e["side"] for e in evs) == ["away", "home", "home"]
+    row = main.conn.execute("SELECT home_goals, away_goals FROM matches WHERE id=?", (m["id"],)).fetchone()
+    assert (row["home_goals"], row["away_goals"]) == (2, 1)
+
+
 if __name__ == "__main__":
     test_club_is_a_team_setting()
+    test_confirm_creates_goal_events()
     print("OK - teams")

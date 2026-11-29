@@ -24,7 +24,26 @@ def _slots(counts: dict[str, int]) -> list[str]:
     return out
 
 
-def apply_tally(conn, match_id: int, goals: dict[str, dict[str, int]], reds: dict[str, dict[str, int]]) -> None:
+def ensure_goal_events(conn, match_id: int) -> int:
+    """Add unnamed goal events (no minute) until each side has one per goal, so every goal can get a scorer.
+    Never removes events and never changes the score. Returns how many were added."""
+    m = conn.execute("SELECT * FROM matches WHERE id=?", (match_id,)).fetchone()
+    if not m:
+        return 0
+    status = "confirmed" if m["status"] == "confirmed" else "provisional"
+    added = 0
+    for side in ("home", "away"):
+        have = conn.execute("SELECT COUNT(*) FROM events WHERE match_id=? AND side=? AND type='goal'",
+                            (match_id, side)).fetchone()[0]
+        for _ in range(m[f"{side}_goals"] - have):
+            conn.execute("INSERT INTO events(match_id, type, side, player, minute, status, source, created_at) "
+                         "VALUES (?, 'goal', ?, '', NULL, ?, 'manual', ?)", (match_id, side, status, time.time()))
+            added += 1
+    return added
+
+
+def apply_tally(conn, match_id: int, goals: dict[str, dict[str, int]] | None, reds: dict[str, dict[str, int]]) -> None:
+    """Set scorers (goals, optional) and red cards per player. goals=None leaves goal events alone."""
     m = conn.execute("SELECT * FROM matches WHERE id=?", (match_id,)).fetchone()
     if not m:
         raise engine.TournamentError("Match not found")
@@ -34,7 +53,7 @@ def apply_tally(conn, match_id: int, goals: dict[str, dict[str, int]], reds: dic
     now = time.time()
 
     plans = {}
-    for side in ("home", "away"):
+    for side in (("home", "away") if goals is not None else ()):
         want = _slots(goals.get(side, {}))
         n = m[f"{side}_goals"]
         events = conn.execute("SELECT * FROM events WHERE match_id=? AND side=? AND type='goal' "
