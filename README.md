@@ -97,10 +97,11 @@ Useful commands:
 ```
 .venv/bin/python -m capture.agent --list-devices
 .venv/bin/python -m capture.calibrate                    # one frame from the card: saves calibration.png and prints what it reads
+.venv/bin/python -m capture.check                        # the card's modes, the frame rate it really sends, washed-out colours, a full-size still
 .venv/bin/python -m capture.agent --file recording.mp4   # run on a recording instead of the card
 ```
 
-Settings go in a `"capture"` section of `data/config.json`, for example `{"capture": {"device": "GC311", "crop": [0, 0, 0.22, 0.18]}}`. `crop` is the part of the picture with the score display (x, y, width, height as fractions; default `[0, 0, 0.30, 0.18]`, the top-left corner); check it with `capture.calibrate` on the real 1080p picture. Not yet: naming the scorer and reading cards.
+Settings go in a `"capture"` section of `data/config.json`, for example `{"capture": {"device": "GC311", "crop": [0, 0, 0.22, 0.18]}}`. `crop` is the part of the picture with the score display (x, y, width, height as fractions; default `[0, 0, 0.30, 0.18]`, the top-left corner); check it with `capture.calibrate` on the real 1080p picture. The agent captures at the card's highest frame rate up to 60 fps (`"framerate": "auto"`, or a number) and keeps a high-quality copy of the last 2 minutes for reading the player indicators (`"analysis": false` turns it off on a slow machine). If `capture.check` says the colours look washed out, set the PS4's RGB Range to Limited (Settings > Sound and Screen > Video Output Settings) or add `"levels": "expand"`. Also on the PS4: HDCP off (Settings > System), or the card shows nothing. Not yet: naming the scorer and reading cards.
 
 ### API it uses
 
@@ -133,6 +134,7 @@ Plays hundreds of simulated tournaments (every format, 2 to 20 teams) through to
 .venv/bin/python -m tests.test_teams
 .venv/bin/python -m tests.test_capture
 .venv/bin/python -m tests.test_scorebug
+.venv/bin/python -m tests.test_frames
 .venv/bin/python -m tests.test_schedule
 .venv/bin/python -m tests.test_consoles
 .venv/bin/python -m tests.test_undo

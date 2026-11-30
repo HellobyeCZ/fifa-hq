@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import banner, recorder
+from . import banner, frames, recorder
 from .client import HQClient, HQError
 from .scorebug import ScoreReader
 from .tracker import Goal, ScoreTracker
@@ -76,6 +76,7 @@ def decide(live_match: dict | None, goal: Goal, oldest: bool = False) -> tuple[s
 
 
 BANNER_FROM, BANNER_TO = 2, 50   # the scorer banner: seconds after the goal (Ligue 1 ~5 s, Premier League ~40 s)
+LOOK_BACK = 10                   # the analysis buffer keeps this much before a pending goal (the shot)
 
 
 @dataclass
@@ -213,7 +214,7 @@ class Agent:
             return
         segs = recorder.read_segment_list(self.seg_dir / "segs.csv")
         written_to = segs[-1][2] if segs else 0.0
-        self._run_banner_jobs(segs, written_to, final)
+        self._run_banner_jobs(min(written_to, self._analysis_written()), final)
         for job in list(self.jobs):
             if not final and written_to < job.end:
                 continue
@@ -230,7 +231,14 @@ class Agent:
             except (RuntimeError, HQError, OSError) as e:
                 self.log(f"clip for {g.home}-{g.away} failed: {e}")
 
-    def _run_banner_jobs(self, segs, written_to: float, final: bool) -> None:
+    def _analysis_written(self) -> float:
+        """How far the analysis buffer is written (it can lag the clip buffer); no limit when it is off."""
+        if not self.cfg.get("analysis"):
+            return float("inf")
+        segs = recorder.read_segment_list(recorder.analysis_dir(self.seg_dir) / "segs.csv")
+        return segs[-1][2] if segs else 0.0
+
+    def _run_banner_jobs(self, written_to: float, final: bool) -> None:
         """Hand each goal whose banner window is buffered to the reader thread, so the frame loop keeps reading
         the capture card meanwhile. At the end of a file, wait for every read."""
         for job in list(self.banner_jobs):
@@ -241,7 +249,7 @@ class Agent:
             if self._reader is None:
                 self._reader = threading.Thread(target=self._read_banners, daemon=True)
                 self._reader.start()
-            self._banners.put((job, segs))
+            self._banners.put(job)
         if final:
             self.wait_for_banners()
 
@@ -251,9 +259,12 @@ class Agent:
 
     def _read_banners(self) -> None:
         while True:
-            job, segs = self._banners.get()
+            job = self._banners.get()
             try:
-                name = banner.read(self.seg_dir, segs, job.goal_time + BANNER_FROM, job.goal_time + BANNER_TO, job.minute)
+                d = frames.best_buffer(self.seg_dir) if self.cfg.get("analysis") else self.seg_dir
+                segs = recorder.read_segment_list(Path(d) / "segs.csv")
+                name = banner.read(d, segs, job.goal_time + BANNER_FROM, job.goal_time + BANNER_TO, job.minute,
+                                   levels=self.cfg.get("levels", "as_tagged"))
                 if name:
                     self.client.set_footballer(job.event_id, name)
                     self.log(f"scorer banner: {name} (goal at {fmt(job.goal_time)})")
@@ -273,6 +284,12 @@ class Agent:
         if pending:
             keep_after = min(keep_after, min(j.goal_time + BANNER_FROM for j in pending))
         recorder.prune(self.seg_dir, recorder.read_segment_list(self.seg_dir / "segs.csv"), keep_after)
+        if self.cfg.get("analysis"):
+            hq = recorder.analysis_dir(self.seg_dir)
+            keep_hq = t - self.cfg.get("analysis_seconds", 120)
+            if pending:
+                keep_hq = min(keep_hq, min(j.goal_time - LOOK_BACK for j in pending))
+            recorder.prune(hq, recorder.read_segment_list(hq / "segs.csv"), keep_hq)
 
 
 def fmt(t: float) -> str:
@@ -334,8 +351,13 @@ def main(argv=None) -> int:
         cfg["match_id"] = args.match
     source = recorder.Source("file", args.file) if args.file else \
         recorder.Source("device", resolve_device(args.device or cfg["device"]))
+    if source.kind == "device":
+        cfg["video_size"], cfg["framerate"] = recorder.resolve_mode(cfg, source.value)
+        print(f"capture card: {cfg['video_size']} at {cfg['framerate']:g} fps")
     seg_dir = Path(cfg["segments_dir"]) / time.strftime("%Y%m%d-%H%M%S")
     seg_dir.mkdir(parents=True, exist_ok=True)
+    if cfg.get("analysis"):
+        recorder.analysis_dir(seg_dir).mkdir(exist_ok=True)
     client = HQClient(args.server or cfg["server"], cfg["pin"], console=args.console)
     agent = Agent(client, cfg, seg_dir, Path(cfg["clips_dir"]))
     w, h, fps = cfg["read_width"], cfg["read_height"], cfg["read_fps"]

@@ -8,3 +8,4 @@ _testFootage/
 .claude/
 .DS_Store
 calibration.png
+/models/

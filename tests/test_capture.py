@@ -479,7 +479,7 @@ def test_banner_job_runs_after_the_window():
     (seg_dir / "segs.csv").write_text("seg_000000.ts,0.0,140.0\n")
     windows = []
     real = banner.read
-    banner.read = lambda d, segs, start, end, minute: windows.append((start, end, minute)) or "MBAPPE"
+    banner.read = lambda d, segs, start, end, minute, **kw: windows.append((start, end, minute)) or "MBAPPE"
     try:
         hq = HQ()
         agent = Agent(hq, {"hold_seconds": 3, "before": 15, "after": 8, "buffer_minutes": 5}, seg_dir,
@@ -514,7 +514,7 @@ def test_banner_reading_does_not_block_the_frame_loop():
     seg_dir = Path(tempfile.mkdtemp())
     (seg_dir / "segs.csv").write_text("seg_000000.ts,0.0,140.0\n")
     real = banner.read
-    banner.read = lambda *a: _t.sleep(0.6) or "MBAPPE"
+    banner.read = lambda *a, **kw: _t.sleep(0.6) or "MBAPPE"
     try:
         hq = HQ()
         agent = Agent(hq, {"hold_seconds": 3, "before": 15, "after": 8, "buffer_minutes": 5}, seg_dir,
@@ -541,6 +541,99 @@ def test_crop_option():
 
 
 TESTS += [test_crop_option, test_client_set_footballer, test_banner_job_runs_after_the_window, test_banner_reading_does_not_block_the_frame_loop]
+
+def segs_csv(d: Path, ends):
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "segs.csv").write_text("".join(f"seg_{i:06d}.ts,{e - 2:.1f},{e:.1f}\n" for i, e in enumerate(ends)))
+    for i, _ in enumerate(ends):
+        (d / f"seg_{i:06d}.ts").write_bytes(b"x")
+
+
+def analysis_agent(seg_dir, analysis=True, **cfg):
+    class HQ:
+        sent = []
+
+        def set_footballer(self, event_id, name):
+            self.sent.append((event_id, name))
+
+    base = {"hold_seconds": 3, "before": 15, "after": 8, "buffer_minutes": 5, "analysis": analysis,
+            "analysis_seconds": 120, "levels": "as_tagged"}
+    return Agent(HQ(), {**base, **cfg}, seg_dir, Path(tempfile.mkdtemp()), log=lambda *a: None)
+
+
+def test_banner_reads_the_analysis_buffer():
+    """With the analysis buffer on, the banner is read from it (cleaner picture), with the configured levels."""
+    from capture import banner
+    from capture.agent import BannerJob
+    seg_dir = Path(tempfile.mkdtemp())
+    segs_csv(seg_dir, [140.0])
+    segs_csv(seg_dir / "hq", [140.0])
+    seen = []
+    real = banner.read
+    banner.read = lambda d, segs, start, end, minute, **kw: seen.append((Path(d), kw)) or "MBAPPE"
+    try:
+        agent = analysis_agent(seg_dir, levels="expand")
+        agent.banner_jobs.append(BannerJob(5, 80.0, 20))
+        agent.run_jobs(140)
+        agent.wait_for_banners()
+        assert seen == [(seg_dir / "hq", {"levels": "expand"})]
+        assert agent.client.sent == [(5, "MBAPPE")]
+    finally:
+        banner.read = real
+
+
+def test_jobs_wait_for_the_analysis_buffer():
+    """The analysis encoder can lag the clip encoder: a goal's window must be in both before it is read."""
+    from capture import banner
+    from capture.agent import BannerJob
+    seg_dir = Path(tempfile.mkdtemp())
+    segs_csv(seg_dir, [140.0])
+    segs_csv(seg_dir / "hq", [100.0])
+    real = banner.read
+    banner.read = lambda *a, **kw: "MBAPPE"
+    try:
+        agent = analysis_agent(seg_dir)
+        agent.banner_jobs.append(BannerJob(5, 80.0, 20))
+        agent.run_jobs(140)
+        agent.wait_for_banners()
+        assert agent.client.sent == [] and agent.banner_jobs       # hq only reaches 100 s, the window ends at 130
+        segs_csv(seg_dir / "hq", [100.0, 130.0])
+        agent.run_jobs(141)
+        agent.wait_for_banners()
+        assert agent.client.sent == [(5, "MBAPPE")]
+        # with the analysis buffer off, only the clip buffer counts
+        off = analysis_agent(seg_dir, analysis=False)
+        segs_csv(seg_dir / "hq", [10.0])
+        off.banner_jobs.append(BannerJob(6, 80.0, 20))
+        off.run_jobs(140)
+        off.wait_for_banners()
+        assert off.client.sent == [(6, "MBAPPE")]
+    finally:
+        banner.read = real
+
+
+def test_prune_keeps_the_analysis_buffer_short():
+    """The analysis buffer is big (high quality): it keeps `analysis_seconds`, the clip buffer `buffer_minutes`.
+    A goal still waiting for its banner keeps the analysis video from 10 s before it (the shot)."""
+    from capture.agent import BannerJob
+    seg_dir = Path(tempfile.mkdtemp())
+    ends = [float(e) for e in range(2, 402, 2)]     # 400 s of video in both buffers
+    segs_csv(seg_dir, ends)
+    segs_csv(seg_dir / "hq", ends)
+    agent = analysis_agent(seg_dir)
+    agent._prune(400)
+    left = lambda d: sorted(float(r.split(",")[2]) for r in (d / "segs.csv").read_text().split() if (d / r.split(",")[0]).exists())
+    assert min(left(seg_dir)) >= 100 and min(left(seg_dir)) <= 102          # 5 minutes
+    assert min(left(seg_dir / "hq")) >= 280 and min(left(seg_dir / "hq")) <= 282   # 120 s
+    segs_csv(seg_dir / "hq", ends)
+    agent.banner_jobs.append(BannerJob(5, 250.0, 20))
+    agent._prune(400)
+    assert min(left(seg_dir / "hq")) <= 242                                  # from 240 s: 10 s before the goal
+
+
+TESTS += [test_banner_reads_the_analysis_buffer, test_jobs_wait_for_the_analysis_buffer,
+          test_prune_keeps_the_analysis_buffer_short]
+
 
 if __name__ == "__main__":
     for t in TESTS:

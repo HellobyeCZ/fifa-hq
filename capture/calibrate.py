@@ -27,7 +27,8 @@ def main(argv=None):
         src = ["-ss", str(args.at), "-i", args.file]
     else:
         dev = resolve_device(args.device or cfg["device"])
-        src = ["-f", "avfoundation", "-framerate", str(cfg["framerate"]), "-video_size", cfg["video_size"], "-i", f"{dev}:none"]
+        size, fps = recorder.resolve_mode(cfg, dev)
+        src = ["-f", "avfoundation", "-framerate", str(fps), "-video_size", size, "-i", f"{dev}:none"]
     base = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"] + src + ["-frames:v", "1", "-vf", vf]
     subprocess.run(base + [args.out], check=True)
     raw = subprocess.run(base + ["-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"], check=True, capture_output=True).stdout

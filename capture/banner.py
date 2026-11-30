@@ -4,11 +4,8 @@ the league's display: Ligue 1 shows "20' MBAPPE" on one line a few seconds after
 display shows none. `scorer()` finds it in text boxes read from several frames; `read()` reads those frames from
 the buffered video. Boxes are (x, y, w, h, text), normalised, y from the top, as `vision.read` gives them."""
 import re
-import subprocess
-import tempfile
 import unicodedata
 from collections import Counter
-from pathlib import Path
 
 # a minute mark: "20'", or "Goal 8" / "Gool 8°" (the apostrophe is often lost in a re-encoded picture: allowed only
 # after the word, so a bare shirt number never passes for a minute)
@@ -88,35 +85,14 @@ def scorer(frames, minute: int | None, sure: int = 3) -> str | None:
     return next(n for n in names if counts[n] == top)
 
 
-def read(seg_dir, segments, start: float, end: float, minute: int | None, fps: float = 2.0) -> str | None:
+def read(seg_dir, segments, start: float, end: float, minute: int | None, fps: float = 2.0,
+         levels: str = "as_tagged") -> str | None:
     """Read the banner from the buffered segments between `start` and `end` (stream seconds)."""
-    from . import vision  # macOS only; scorer() runs anywhere
+    from . import frames, vision  # vision is macOS only; scorer() runs anywhere
 
-    chosen = [(n, s, e) for n, s, e in segments if e > start and s < end]
-    if not chosen:
-        return None
-    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
-        for n, _, _ in chosen:
-            f.write(f"file '{(Path(seg_dir) / n).as_posix()}'\n")
-        listing = f.name
-    offset = max(0.0, start - chosen[0][1])
-    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", listing,
-           "-ss", f"{offset:.2f}", "-t", f"{end - max(start, chosen[0][1]):.2f}",
-           "-vf", f"fps={fps},scale={W}:{H}", "-f", "rawvideo", "-pix_fmt", "bgra", "-"]
-    size = W * H * 4
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-
-    def frames():  # one frame at a time: a 50 s window is ~350 MB of raw pictures
-        while True:
-            buf = p.stdout.read(size)
-            if len(buf) < size:
-                return
-            yield vision.read(buf, W, H)
-
+    # one frame at a time: a 50 s window is ~350 MB of raw pictures
+    pictures = frames.window(seg_dir, segments, start, end, fps=fps, size=(W, H), levels=levels, pix_fmt="bgra", bpp=4)
     try:
-        return scorer(frames(), minute)
+        return scorer((vision.read(buf, W, H) for buf in pictures), minute)
     finally:
-        p.kill()
-        p.wait()
-        p.stdout.close()
-        Path(listing).unlink(missing_ok=True)
+        pictures.close()
