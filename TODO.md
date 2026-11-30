@@ -11,12 +11,12 @@
 - [x] Understand the team codes in the score display (MCI, MIL, ARS…) and match them to the pairs' clubs, so home/away is right even when the game's home side differs from the fixture.
 - [x] Start live tracking automatically when it sees a match start (score display at 00:00 with two known clubs → kick off that fixture on `/hq`).
 - [x] Upload a recorded match video on `/hq` as an alternative to the live capture card; the agent processes it the same way.
-- [ ] Premier League style display (scores side by side with the league logo between them). *(parked by the owner: "not now")*
+- [x] Any league's display: two stacked rows or one row "CODE score [logo] score CODE" (Premier League), worked out from where the codes sit.
 - [ ] Name scorers and read cards with a vision AI model (tier 2).
 
 ## Test footage (`_testFootage/`, 640x360)
 - EA Sports FC 24 - PS4 Slim gameplay.mp4: Barcelona v Real Madrid, LaLiga display, 2–3, works (5/5 goals, automatic kick-off).
-- FC 24 - Man City vs Arsenal (Premier League): PL display, not read yet.
+- FC 24 - Man City vs Arsenal (Premier League): one-row display, MCI 4–3 ARS, works (7/7 goals, automatic kick-off).
 - FC 24 PS4 - Man City vs Milan (Friendly): generic friendly display (the one our nights use), MCI 1–2 MIL, works (3/3 goals, automatic kick-off).
 
 ## Later

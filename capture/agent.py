@@ -14,7 +14,7 @@ from pathlib import Path
 
 from . import recorder
 from .client import HQClient, HQError
-from .scorebug import parse
+from .scorebug import ScoreReader
 from .tracker import Goal, ScoreTracker
 
 KICKOFF_WITHIN = 120   # a display whose clock is under 2:00 means a match has just started
@@ -86,6 +86,7 @@ class Agent:
     def __init__(self, client: HQClient, cfg: dict, seg_dir: Path, clips_dir: Path, log=print):
         self.client, self.cfg, self.seg_dir, self.clips_dir, self.log = client, cfg, seg_dir, clips_dir, log
         self.tracker = ScoreTracker(hold_seconds=cfg["hold_seconds"])
+        self.reader = ScoreReader()   # learns the display's shape (stacked or one row) as it reads
         self.live, self.match_id, self.last_poll = None, None, float("-inf")
         self.poll_every = 2.0
         self.console = cfg.get("console", 1)
@@ -109,6 +110,7 @@ class Agent:
         if mid != self.match_id:
             self.match_id = mid
             self.swap = None  # learnt from the codes on screen
+            self.reader = ScoreReader()  # a new match may use another league's display
             if self.live:
                 self.tracker.reset(*self._baseline())
                 h, a = self.live["home"]["team"]["name"], self.live["away"]["team"]["name"]
@@ -271,7 +273,7 @@ def main(argv=None) -> int:
             buf = proc.stdout.read(size)
             if len(buf) < size:
                 break
-            agent.on_reading(i / fps, parse(vision.read(buf, w, h)))
+            agent.on_reading(i / fps, vision.read_frame(agent.reader, buf, w, h))
             i += 1
     except KeyboardInterrupt:
         print("\nstopping")

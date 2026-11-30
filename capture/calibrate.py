@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import config, recorder
 from .agent import resolve_device
-from .scorebug import parse
+from .scorebug import ScoreReader
 
 
 def main(argv=None):
@@ -35,7 +35,7 @@ def main(argv=None):
     print(f"crop saved to {Path(args.out).resolve()} (crop {cfg['crop']} of the picture)")
     for b in boxes:
         print(f"  x={b[0]:.2f} y={b[1]:.2f} w={b[2]:.2f} h={b[3]:.2f}  {b[4]!r}")
-    print(f"reading: {parse(boxes)}")
+    print(f"reading: {vision.read_frame(ScoreReader(), raw, cfg['read_width'], cfg['read_height'])}")
 
 
 if __name__ == "__main__":

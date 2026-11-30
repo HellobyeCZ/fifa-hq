@@ -47,8 +47,12 @@ def test_parse_real_frames():
 
 
 def test_parse_ignores_left_side_digits():
+    # a digit left of the clock is not a score; a lone digit with no codes and nothing remembered can't be placed
     r = parse([[0.2, 0.6, 0.16, 0.14, "45:00"], [0.1, 0.3, 0.05, 0.1, "7"], [0.56, 0.33, 0.05, 0.15, "3"]])
-    assert (r.home, r.away) == (3, None)
+    assert (r.home, r.away) == (None, None)
+    r = parse([[0.2, 0.6, 0.16, 0.14, "45:00"], [0.1, 0.3, 0.05, 0.1, "7"], [0.56, 0.33, 0.05, 0.15, "3"],
+               [0.56, 0.58, 0.05, 0.15, "1"]])
+    assert (r.home, r.away) == (3, 1)
 
 
 # ---------------------------------------------------------------- tracker

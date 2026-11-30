@@ -6,9 +6,9 @@ DEFAULTS = {
     "audio_device": None,       # defaults to the same device
     "video_size": "1920x1080",
     "framerate": 30,
-    "crop": [0, 0, 0.22, 0.18],  # x, y, width, height as fractions of the picture: the score display
+    "crop": [0, 0, 0.30, 0.18],  # x, y, width, height as fractions of the picture: the score display (any league's)
     "read_fps": 2,
-    "read_width": 560,
+    "read_width": 760,
     "read_height": 256,
     "segment_seconds": 2,
     "buffer_minutes": 5,

@@ -4,6 +4,36 @@ import Quartz
 import Vision
 
 
+INVERT = bytes(255 - i for i in range(256))
+
+
+def read_frame(reader, bgra: bytes, width: int, height: int):
+    """Read the score display: a normal read, then (only if a score is missing) a read of the inverted picture,
+    where white-on-dark scores come out better, with the league logo blanked for one-row displays."""
+    boxes = read(bgra, width, height)
+    r = reader.read(boxes)
+    if r.visible and (r.home is None or r.away is None):
+        img = bgra.translate(INVERT)
+        area = reader.logo_area()
+        if area:
+            img = blank(img, width, height, [area])
+        r = reader.read(boxes, read(img, width, height))
+    return r
+
+
+def blank(bgra: bytes, width: int, height: int, rects) -> bytes:
+    """A copy with the given areas (x0, y0, x1, y1, normalised) painted black: hides a league logo that sits
+    between the two scores and gets read as part of them."""
+    buf = bytearray(bgra)
+    for x0, y0, x1, y1 in rects:
+        X0, X1 = max(0, int(x0 * width)), min(width, int(x1 * width))
+        Y0, Y1 = max(0, int(y0 * height)), min(height, int(y1 * height))
+        row = bytes([0, 0, 0, 255]) * (X1 - X0)
+        for y in range(Y0, Y1):
+            buf[(y * width + X0) * 4:(y * width + X1) * 4] = row
+    return bytes(buf)
+
+
 def read(bgra: bytes, width: int, height: int) -> list[tuple[float, float, float, float, str]]:
     """Text boxes as (x, y, w, h, text), normalised to the image, y measured from the top."""
     with objc.autorelease_pool():

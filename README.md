@@ -86,7 +86,7 @@ Setup: PS4 (HDCP off) → AVerMedia GC311G2 → HDMI out to the TV, USB to the M
 
 **No capture card?** Record the match any way you like and upload it on `/hq` (Upload the match video, on the match). The same agent reads it: a match not yet played gets its goals and clips, ready to confirm; a confirmed match keeps its score and gets a clip on each goal.
 
-How it reads the score: the Mac's built-in text recognition (the Live Text engine) reads the clock and the two scores from the top-left corner twice a second. It works with any league's score display. A new score counts only when it goes up by exactly one and holds for 3 seconds. The goal moment is when the display disappeared for the celebration.
+How it reads the score: the Mac's built-in text recognition (the Live Text engine) reads the clock, the two team codes and the two scores from the top-left corner twice a second. It works out the display's shape by itself: two rows under each other (LaLiga, friendlies) or one row "MCI 1 0 ARS" with the league logo in between (Premier League), and it reads white-on-dark scores again with the colours inverted. A new score counts only when it goes up by exactly one and holds for 3 seconds. The goal moment is when the display disappeared for the celebration.
 
 Useful commands:
 
@@ -96,7 +96,7 @@ Useful commands:
 .venv/bin/python -m capture.agent --file recording.mp4   # run on a recording instead of the card
 ```
 
-Settings go in a `"capture"` section of `data/config.json`, for example `{"capture": {"device": "GC311", "crop": [0, 0, 0.22, 0.18]}}`. `crop` is the part of the picture with the score display (x, y, width, height as fractions); check it with `capture.calibrate` on the real 1080p picture. Not yet: naming the scorer and reading cards.
+Settings go in a `"capture"` section of `data/config.json`, for example `{"capture": {"device": "GC311", "crop": [0, 0, 0.22, 0.18]}}`. `crop` is the part of the picture with the score display (x, y, width, height as fractions; default `[0, 0, 0.30, 0.18]`, the top-left corner); check it with `capture.calibrate` on the real 1080p picture. Not yet: naming the scorer and reading cards.
 
 ### API it uses
 

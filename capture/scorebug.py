@@ -1,17 +1,18 @@
-"""Turn the text boxes read from the top-left corner into a clock and a score.
+"""Turn the text boxes read from the score display into a clock, the two scores and the two team codes.
 
-The display (any league's style) has the match clock on the left and two stacked score boxes on the right:
-home on top, away below. Boxes are (x, y, w, h, text), normalised to the crop, y measured from the top.
+Every league has its own display, but they come in two shapes:
+- two stacked rows, "CODE score" over "CODE score" (LaLiga, the friendly one): top row = the game's home side;
+- one row, "CODE score [logo] score CODE" (Premier League): left = home.
+The shape is worked out from where the two team codes (or, without codes, two digits) sit, and remembered, so a
+single digit read later can still be put on the right side. Boxes are (x, y, w, h, text), normalised to the crop,
+y measured from the top.
 """
 import re
 from dataclasses import dataclass, field
 
 CLOCK = re.compile(r"^(\d{1,3})[:.](\d{2})$")
-SCORE = re.compile(r"^\d{1,2}$")
-CODE = re.compile(r"^[A-Z][A-Z0-9]{1,3}$")   # MCI, MIL, RMA, B04 (sometimes read short: "RM")
-CODE_X = (0.3, 0.8)  # codes sit between the clock and the scores
-SCORE_MIN_X = 0.45   # scores sit in the right half of the crop
-HOME_MAX_Y = 0.47    # centre above this line is the home score
+CODE = re.compile(r"^[A-Z][A-Z0-9]{1,3}$")              # MCI, MIL, RMA, B04 (sometimes read short: "RM")
+DIGIT = re.compile(r"^[^\w]*(\d{1,2})[^\d\s]{0,2}$")    # "2", "-1", "3=", "0F": a score with a bit of the logo
 
 
 @dataclass(frozen=True)
@@ -20,7 +21,7 @@ class Reading:
     clock_seconds: int | None
     home: int | None
     away: int | None
-    home_code: str | None = field(default=None, compare=False)   # top code in the game's display
+    home_code: str | None = field(default=None, compare=False)   # the game's home side (top or left)
     away_code: str | None = field(default=None, compare=False)
 
     @property
@@ -29,30 +30,155 @@ class Reading:
         return self.clock is not None
 
 
+@dataclass
+class Layout:
+    kind: str                                   # stacked | row
+    home: tuple[float, float] | None = None     # centre of the home score, once seen
+    away: tuple[float, float] | None = None
+    size: float = 0.1                           # height of a score, for "close enough"
+    gap: tuple[float, float, float, float] | None = None   # one row: between the codes (x0, y0, x1, y1)
+
+
+def _centre(b):
+    return b[0] + b[2] / 2, b[1] + b[3] / 2
+
+
+class ScoreReader:
+    """Reads one display after another and remembers its shape."""
+
+    def __init__(self):
+        self.layout: Layout | None = None
+
+    # ---------------------------------------------------------------- pieces
+    @staticmethod
+    def _clock(boxes):
+        best = None
+        for b in boxes:
+            m = CLOCK.match(b[4].strip())
+            if m and (best is None or b[2] * b[3] > best[0][2] * best[0][3]):
+                best = (b, m)
+        if not best:
+            return None, None, None
+        b, m = best
+        return f"{m.group(1)}:{m.group(2)}", int(m.group(1)) * 60 + int(m.group(2)), b
+
+    @staticmethod
+    def _codes(boxes):
+        """The two team codes and the shape they make: ("row" | "stacked", home box, away box)."""
+        cands = [b for b in boxes if CODE.match(b[4].strip()) and not b[4].strip().isdigit()]
+        pairs = []
+        for i, a in enumerate(cands):
+            for b in cands[i + 1:]:
+                (ax, ay), (bx, by) = _centre(a), _centre(b)
+                h = max(a[3], b[3])
+                if abs(ay - by) < 0.6 * h and 0.15 < abs(ax - bx) < 0.85:
+                    pairs.append(("row",) + ((a, b) if ax < bx else (b, a)))
+                elif abs(ax - bx) < 0.1 and 0.6 * h < abs(ay - by) < 3 * h:
+                    pairs.append(("stacked",) + ((a, b) if ay < by else (b, a)))
+        # the two real codes are set in the same font: prefer the pair closest in size (a garbled "KEOF" isn't)
+        pairs.sort(key=lambda p: (abs(p[1][3] - p[2][3]) + abs(p[1][2] - p[2][2]) * 0.5,
+                                  -(p[1][2] * p[1][3] + p[2][2] * p[2][3])))
+        return pairs[0] if pairs else None
+
+    @staticmethod
+    def _digits(boxes, clock_box):
+        out = []
+        for b in boxes:
+            if b is clock_box:
+                continue
+            m = DIGIT.match(b[4].strip())
+            if m:
+                cx, cy = _centre(b)
+                out.append((cx, cy, b[2] * b[3], int(m.group(1)), b[3]))
+        return out
+
+    # ---------------------------------------------------------------- placing the scores
+    def _place(self, digits, codes, layout, clock_box):
+        """The digit box placed on each side: (home digit, away digit), either may be None."""
+        chosen = {"home": None, "away": None}
+
+        def put(side, d):
+            if chosen[side] is None or d[2] > chosen[side][2]:
+                chosen[side] = d
+
+        if codes and codes[0] == "stacked":
+            _, hc, ac = codes
+            left = min(hc[0], ac[0]) + min(hc[2], ac[2]) * 0.5
+            for d in digits:
+                if d[0] <= left:
+                    continue
+                for side, c in (("home", hc), ("away", ac)):
+                    if abs(d[1] - _centre(c)[1]) < 0.6 * c[3]:
+                        put(side, d)
+        elif codes and codes[0] == "row":
+            _, hc, ac = codes
+            lo, hi = hc[0] + hc[2], ac[0]
+            row_y = (_centre(hc)[1] + _centre(ac)[1]) / 2
+            for d in digits:
+                if lo - 0.03 < d[0] < hi + 0.03 and abs(d[1] - row_y) < max(hc[3], ac[3]):
+                    put("home" if d[0] < (lo + hi) / 2 else "away", d)
+        elif layout and layout.home and layout.away:
+            for d in digits:  # no codes on screen (crests): use where the scores were before
+                dist = {s: abs(d[0] - a[0]) + abs(d[1] - a[1]) for s, a in (("home", layout.home), ("away", layout.away))}
+                side = min(dist, key=dist.get)
+                if dist[side] < layout.size:
+                    put(side, d)
+        else:
+            # nothing known yet: two digits stacked right of the clock are home over away
+            right = _centre(clock_box)[0] if clock_box else 0.0
+            ds = [d for d in digits if d[0] > right]
+            for i, a in enumerate(ds):
+                for b in ds[i + 1:]:
+                    if abs(a[0] - b[0]) < 0.06 and abs(a[1] - b[1]) > 0.6 * max(a[4], b[4]):
+                        top, bottom = (a, b) if a[1] < b[1] else (b, a)
+                        put("home", top)
+                        put("away", bottom)
+        return chosen["home"], chosen["away"]
+
+    def _anchor(self, h, a):
+        """Remember where the two scores sit, once both were read (by the boxes placed, not by their values:
+        at 0-0 both are a 0)."""
+        if h is None or a is None or h is a or not self.layout:
+            return
+        self.layout.home, self.layout.away = (h[0], h[1]), (a[0], a[1])
+        self.layout.size = max(h[4], a[4]) * 1.5
+
+    # ---------------------------------------------------------------- reading
+    def read(self, boxes, extra=None) -> Reading:
+        """`boxes`: the normal read. `extra`: a second read of the inverted picture (logo blanked for one-row
+        styles), used only for a score the first one missed."""
+        clock, clock_s, clock_box = self._clock(boxes)
+        codes = self._codes(boxes)
+        if codes:
+            _, hc, ac = codes
+            if not self.layout or self.layout.kind != codes[0]:
+                self.layout = Layout(codes[0])
+            if codes[0] == "row":
+                self.layout.gap = (hc[0] + hc[2], min(hc[1], ac[1]), ac[0], max(hc[1] + hc[3], ac[1] + ac[3]))
+        digits = self._digits(boxes, clock_box)
+        hd, ad = self._place(digits, codes, self.layout, clock_box)
+        if not codes and hd and ad and not self.layout:
+            self.layout = Layout("stacked")
+        self._anchor(hd, ad)
+        if extra and (hd is None or ad is None):
+            _, _, extra_clock = self._clock(extra)
+            h2, a2 = self._place(self._digits(extra, extra_clock), codes, self.layout, clock_box)
+            hd, ad = hd or h2, ad or a2
+        home, away = (hd[3] if hd else None), (ad[3] if ad else None)
+        hc_text = codes[1][4].strip() if codes else None
+        ac_text = codes[2][4].strip() if codes else None
+        return Reading(clock, clock_s, home, away, hc_text, ac_text)
+
+    def logo_area(self):
+        """Where a league logo sits between the two scores of a one-row display (to blank it for the second
+        read), or None."""
+        if not self.layout or self.layout.kind != "row" or not self.layout.gap:
+            return None
+        x0, y0, x1, y1 = self.layout.gap
+        w = x1 - x0
+        return x0 + w * 0.36, y0 - 0.15, x0 + w * 0.60, y1 + 0.1
+
+
 def parse(boxes) -> Reading:
-    clock = clock_s = None
-    home = away = None
-    codes: dict[str, tuple[float, str]] = {}
-    best = {"clock": 0.0, "home": 0.0, "away": 0.0}
-    for x, y, w, h, text in boxes:
-        t = text.strip()
-        area = w * h
-        m = CLOCK.match(t)
-        if m:
-            if area > best["clock"]:
-                best["clock"], clock, clock_s = area, f"{m.group(1)}:{m.group(2)}", int(m.group(1)) * 60 + int(m.group(2))
-            continue
-        if CODE.match(t) and not t.isdigit() and CODE_X[0] < x + w / 2 < CODE_X[1]:
-            side = "home" if y + h / 2 < HOME_MAX_Y else "away"
-            if area > codes.get(side, (0.0, ""))[0]:
-                codes[side] = (area, t)
-            continue
-        if SCORE.match(t) and x + w / 2 > SCORE_MIN_X:
-            side = "home" if y + h / 2 < HOME_MAX_Y else "away"
-            if area > best[side]:
-                best[side] = area
-                if side == "home":
-                    home = int(t)
-                else:
-                    away = int(t)
-    return Reading(clock, clock_s, home, away, codes.get("home", (0, None))[1], codes.get("away", (0, None))[1])
+    """One display read on its own, with nothing remembered."""
+    return ScoreReader().read(boxes)
