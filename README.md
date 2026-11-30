@@ -112,6 +112,8 @@ Every write needs the header `X-PIN: <pin>`.
 | `POST /api/events/{id}/clip` `{"file":"goal_123.mp4"}` | Attach a clip already saved in `data/clips/`. |
 | `POST /api/live/score` `{"home_goals":1,"away_goals":0,"clock":"23:10"}` | Set the score and clock directly (not used by the agent). |
 
+On `/screen`, goal celebrations, replays and kick-off/full-time messages play one after another; while one is on, **Skip** (Space) moves on and **Skip all** (Esc) clears the queue. Old ones are dropped automatically, so a burst of goals never piles up.
+
 Clips should be H.264 MP4 so every browser can play them. Add `?replays=off` to the `/screen` address to turn replays off on that screen.
 
 ## Tests
@@ -134,6 +136,12 @@ Plays hundreds of simulated tournaments (every format, 2 to 20 teams) through to
 .venv/bin/python -m tests.test_consoles
 .venv/bin/python -m tests.test_undo
 .venv/bin/python -m tests.test_bracket
+```
+
+A whole test night through the running app (replaces the current tournament; the archive is untouched): 8 pairs, 2 groups, everyone to the quarter-finals, 2 PS4s from 17:00, the recordings in `_testFootage/` played through the capture agent on PS4 1 and every other match simulated:
+
+```
+.venv/bin/python -m tests.night --yes
 ```
 
 `test_importer` reads the nine spreadsheets from `~/Downloads` and skips if they're not there. Set `FIFA_HQ_DATA=/some/folder` to run the app on a separate data folder for testing.

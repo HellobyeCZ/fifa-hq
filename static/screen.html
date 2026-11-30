@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0b1222">
 <title>Big Screen</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="/static/css/base.css?v=7">
+<link rel="stylesheet" href="/static/css/base.css?v=8">
 <style>
   /* The TV: read from the sofa. The live match is the floodlit pitch at the top; tables and lists sit in the stand. */
   html { font-size: clamp(11px, 1.04vw, 30px); }
@@ -109,6 +109,12 @@
   @keyframes slam { from { transform: scale(2.2); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 
   /* broadcast lower third: kick-off, full time, red cards */
+  .skip-bar { position: fixed; top: 1.2rem; right: 1.4rem; z-index: 60; display: flex; gap: 0.6rem; }
+  .skip-bar.hidden { display: none; }
+  .skip-bar .btn { background: rgba(11, 18, 34, 0.82); border-color: rgba(244, 246, 241, 0.35); color: var(--text); min-height: 44px; font-size: 1.05rem; }
+  .skip-bar .btn:hover { border-color: var(--text); }
+  .skip-bar kbd { margin-left: 0.4em; }
+  .skip-bar [hidden] { display: none; }
   .banner { position: fixed; left: 0; right: 0; bottom: 7vh; z-index: 35; display: flex; justify-content: center; pointer-events: none; }
   .banner .inner { display: flex; align-items: stretch; overflow: hidden; border-radius: 0.6rem; background: var(--night-deep); color: var(--text);
     box-shadow: 0 12px 40px rgba(0,0,0,.55); font-size: 1.6rem; font-weight: 600; animation: rise .35s ease-out both; }
@@ -162,7 +168,7 @@
     </div>
   </div>
 
-  <script src="/static/js/common.js?v=6"></script>
-  <script src="/static/js/screen.js?v=5"></script>
+  <script src="/static/js/common.js?v=8"></script>
+  <script src="/static/js/screen.js?v=8"></script>
 </body>
 </html>

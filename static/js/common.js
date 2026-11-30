@@ -140,7 +140,9 @@ const HQ = (() => {
       cols.unshift(groups);
       groups.flat().forEach((m) => inTree.add(m.id));
     }
-    const extra = ms.filter((m) => !inTree.has(m.id) && m.status !== "bye");
+    const order = { "3P": 0, "5P": 1, "7P": 2, P1: 3, P2: 4 };
+    const extra = ms.filter((m) => !inTree.has(m.id) && m.status !== "bye")
+      .sort((a, b) => (order[a.short_label] ?? 9) - (order[b.short_label] ?? 9));
     let projected = false;
     const two = st.tournament.consoles > 1;
     const side = (m, key) => {
@@ -150,7 +152,8 @@ const HQ = (() => {
       const pen = m[`pen_${key}`];
       return `<div class="pt-side ${cls}"><span class="kit" style="--c:${esc(t ? t.color : "transparent")}"></span>
         <span class="pt-n">${esc(t ? t.name : s.label || "TBD")}${!s.team && s.projected ? `<small>${esc(s.label)}</small>` : ""}</span>
-        ${played ? `<b class="pt-g">${m[`${key}_goals`]}${pen !== null ? `<small>(${pen})</small>` : ""}</b>` : ""}</div>`;
+        ${played ? `<span class="pt-score"><b class="pt-g">${m[`${key}_goals`]}</b>${pen !== null
+          ? `<span class="pt-pen${m.winner === key ? " won" : ""}" title="Penalties">${pen}</span>` : ""}</span>` : ""}</div>`;
     };
     const tie = (m) => {
       if (m.status === "bye") {
@@ -159,7 +162,8 @@ const HQ = (() => {
       }
       const when = m.status === "live" ? `<span class="chip chip-live">Live</span>`
         : m.status === "finished" ? "Full time"
-        : m.status === "confirmed" ? (m.pen_home !== null ? "On penalties" : m.decided === "et" ? "After extra time" : "")
+        : m.status === "confirmed" ? (m.pen_home !== null ? `${Math.max(m.pen_home, m.pen_away)}–${Math.min(m.pen_home, m.pen_away)} on penalties`
+          : m.decided === "et" ? "After extra time" : "")
         : m.planned_start ? `${clock(m.planned_start)}${two ? `, PS4 ${m.console || 1}` : ""}` : "";
       return `<div class="pt${m.status === "live" ? " pitch" : ""}${m === final ? " final" : ""}">
         <div class="pt-meta"><span>${esc(m.label)}</span><span>${when}</span></div>${side(m, "home")}${side(m, "away")}</div>`;

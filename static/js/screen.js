@@ -124,7 +124,19 @@
   function renderBracket(stage) {
     const b = HQ.bracket(st, byId, stage);
     $("main-panel").innerHTML = `<h2>${esc(stage.name)}${b.projected ? `<small>If the groups ended now</small>` : ""}</h2>${b.html}`;
+    fitBracket();
   }
+
+  // A big bracket (four quarter-finals, five placement matches) gets smaller text until every column fits.
+  function fitBracket() {
+    const p = $("main-panel").querySelector(".pyr");
+    if (!p) return;
+    p.style.fontSize = "";
+    const over = () => p.scrollHeight > p.clientHeight + 1;
+    let size = parseFloat(getComputedStyle(p).fontSize);
+    while (over() && size > 9) { size -= 0.5; p.style.fontSize = `${size}px`; }
+  }
+  window.addEventListener("resize", () => { if (st) renderMain(); });
 
   function renderMain() {
     if (!st.stages.length) { $("main-panel").innerHTML = ""; return; }
@@ -173,12 +185,49 @@
   }
 
   // ---------------------------------------------------------- takeovers
-  function enqueue(item) { queue.push(item); if (!showing) next(); }
+  // Takeovers play one after another. Stale ones are dropped (a goal 45 s old is news no more, a replay keeps
+  // for 3 min), a backlog drops the kick-off and full-time banners first, and Skip / Skip all clear them by hand.
+  const MAX_AGE = { goal: 45000, banner: 45000, replay: 180000 };
+  let current = null;  // { node, finish }
+
+  function enqueue(item) {
+    item.at = Date.now();
+    queue.push(item);
+    if (queue.length > 4) {
+      for (let i = queue.length - 1; i >= 0; i--) if (queue[i].kind === "banner" && queue.length > 4) queue.splice(i, 1);
+    }
+    updateSkip();
+    if (!showing) next();
+  }
+
+  function skip(all = false) {
+    if (all) queue.length = 0;
+    if (current) current.finish(); else updateSkip();
+  }
+
+  const skipBar = document.createElement("div");
+  skipBar.className = "skip-bar hidden";
+  skipBar.innerHTML = `<button class="btn" data-skip="one">Skip <kbd>Space</kbd></button><button class="btn" data-skip="all">Skip all <span></span> <kbd>Esc</kbd></button>`;
+  skipBar.addEventListener("click", (e) => { const b = e.target.closest("[data-skip]"); if (b) skip(b.dataset.skip === "all"); });
+  document.body.appendChild(skipBar);
+  document.addEventListener("keydown", (e) => {
+    if (!showing) return;
+    if (e.key === " " || e.key === "ArrowRight") { e.preventDefault(); skip(false); }
+    else if (e.key === "Escape") skip(true);
+  });
+  function updateSkip() {
+    skipBar.classList.toggle("hidden", !showing);
+    skipBar.querySelector("[data-skip=all]").hidden = queue.length === 0;
+    skipBar.querySelector("[data-skip=all] span").textContent = queue.length ? `(${queue.length} more)` : "";
+  }
 
   function next() {
-    const item = queue.shift();
-    if (!item) { showing = false; return; }
+    let item = queue.shift();
+    while (item && Date.now() - item.at > (MAX_AGE[item.kind] || 45000)) item = queue.shift();
+    current = null;
+    if (!item) { showing = false; updateSkip(); return; }
     showing = true;
+    updateSkip();
     const node = document.createElement("div");
     let ms = item.ms || 6000;
     if (item.kind === "replay") {
@@ -187,7 +236,8 @@
         <div class="caption"><span class="big">Replay</span><span class="txt"><span class="kit" style="--c:${esc(item.color)}"></span>${esc(item.text)}</span></div>`;
       const v = node.querySelector("video");
       let done = false;
-      const finish = () => { if (done) return; done = true; node.remove(); next(); };
+      const finish = () => { if (done) return; done = true; v.pause(); node.remove(); next(); };
+      current = { node, finish };
       v.addEventListener("ended", finish);
       v.addEventListener("error", finish);
       setTimeout(finish, 60000);
@@ -208,7 +258,10 @@
         <span class="txt">${esc(item.text || "")}</span></div>`;
     }
     document.body.appendChild(node);
-    setTimeout(() => { node.remove(); next(); }, ms);
+    let done = false;
+    const finish = () => { if (done) return; done = true; clearTimeout(timer); node.remove(); next(); };
+    const timer = setTimeout(finish, ms);
+    current = { node, finish };
   }
 
   function onEvent(msg) {

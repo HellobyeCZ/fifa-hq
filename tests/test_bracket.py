@@ -35,6 +35,20 @@ def test_projected_slots():
     assert final["home"]["src"].startswith("W") and final["home"]["projected"] is None
 
 
+def test_placement_rounds_in_state():
+    """Everyone to the quarter-finals with 3rd and 5th-8th place: the state lists the placement rounds apart from
+    the bracket, and the knockout ends in the final."""
+    run(main.api_reset())
+    run(main.api_generate(main.GenerateIn(format={"type": "groups_knockout", "groups": 2, "advance": 4,
+                                                  "third_place": True, "fifth_place": True}, shuffle=False)))
+    st = main.build_state()
+    ko = next(s for s in st["stages"] if s["kind"] == "knockout")
+    names = [r["name"] for r in ko["rounds"]]
+    assert names == ["Quarter-final", "Semi-final", "5th-8th place", "7th place", "5th place", "3rd place", "Final"], names
+    assert len(ko["rounds"][2]["matches"]) == 2 and len(st["matches"]) == 24
+
+
 if __name__ == "__main__":
     test_projected_slots()
+    test_placement_rounds_in_state()
     print("OK - bracket")

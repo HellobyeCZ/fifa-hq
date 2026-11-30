@@ -5,14 +5,15 @@ Formats (stored as JSON in settings.format):
   {"type": "league_playoff", "legs": 1|2, "playoff": 2|4|8}
   {"type": "groups_knockout", "groups": 2|4|8, "advance": 1|2}
   {"type": "groups_knockout", "groups": 2, "advance": 3}   group winners straight to the semis, 2nd v 3rd QFs
+  {"type": "groups_knockout", "groups": 2, "advance": 4}   everyone (top 4) to the quarter-finals, 1st v 4th, 2nd v 3rd
   {"type": "knockout"}
-Any format with a bracket can add "third_place": true (semi-final losers) and "fifth_place": true
-(quarter-final losers, when there are exactly two quarter-finals).
+Any format with a bracket can add "third_place": true (semi-final losers) and "fifth_place": true (quarter-final
+losers: with two quarter-finals one 5th-place match, with four a 5th-8th place round, then 5th and 7th place).
 
 Teams placed into later rounds are described by "sources":
   S<stage_id>:<group>:<position>   e.g. S1:A:2  = 2nd in group A
   W<match_id>                      winner of that match
-  L<match_id>                      loser of that match (3rd and 5th place)
+  L<match_id>                      loser of that match (placement matches)
   BYE                              free pass (knockout with a non-power-of-two field)
 """
 import json
@@ -83,11 +84,13 @@ def validate(fmt: dict, n: int) -> None:
             raise TournamentError(f"Need more than {fmt['playoff']} teams for this playoff.")
     elif t == "groups_knockout":
         g, adv = fmt.get("groups"), fmt.get("advance")
-        if g not in (2, 4, 8) or adv not in (1, 2, 3):
+        if g not in (2, 4, 8) or adv not in (1, 2, 3, 4):
             raise TournamentError("Invalid group settings.")
-        if adv == 3 and g != 2:
-            raise TournamentError("Top 3 going through works with 2 groups.")
-        if min(_group_sizes(n, g)) < (3 if adv == 3 else max(3, adv + 1)):
+        if adv in (3, 4) and g != 2:
+            raise TournamentError(f"Top {adv} going through works with 2 groups.")
+        if adv == 4 and min(_group_sizes(n, g)) < 4:
+            raise TournamentError("Top 4 going through needs groups of 4 or more.")
+        if min(_group_sizes(n, g)) < (3 if adv == 3 else max(3, adv + 1 if adv < 4 else 4)):
             raise TournamentError(f"{g} groups need at least {g * 3} teams.")
     elif t == "knockout":
         pass
@@ -96,7 +99,7 @@ def validate(fmt: dict, n: int) -> None:
     if fmt.get("third_place") and not third_place_ok(fmt, n):
         raise TournamentError("A 3rd-place match needs semi-finals.")
     if fmt.get("fifth_place") and not fifth_place_ok(fmt, n):
-        raise TournamentError("A 5th-place match needs exactly two quarter-finals.")
+        raise TournamentError("A 5th-place match needs quarter-finals.")
 
 
 def _bracket_entrants(fmt: dict, n: int) -> int:
@@ -126,12 +129,20 @@ def third_place_ok(fmt: dict, n: int) -> bool:
 
 
 def fifth_place_ok(fmt: dict, n: int) -> bool:
-    return _played_quarter_finals(fmt, n) == 2
+    return _played_quarter_finals(fmt, n) in (2, 4)
+
+
+def _placement_count(fmt: dict, n: int) -> int:
+    """Extra matches for the quarter-final losers: one 5th-place match, or with four of them 5th-8th place
+    (two matches, then 5th and 7th place)."""
+    if not fmt.get("fifth_place"):
+        return 0
+    return 1 if _played_quarter_finals(fmt, n) == 2 else 4
 
 
 def match_count(fmt: dict, n: int) -> int:
     t = fmt["type"]
-    extra = (1 if fmt.get("third_place") else 0) + (1 if fmt.get("fifth_place") else 0)
+    extra = (1 if fmt.get("third_place") else 0) + _placement_count(fmt, n)
     if t == "league":
         return _rr_count(n, fmt["legs"])
     if t == "league_playoff":
@@ -142,7 +153,8 @@ def match_count(fmt: dict, n: int) -> int:
 
 
 def describe(fmt: dict, n: int) -> str:
-    extras = [x for x, on in (("a 3rd-place match", fmt.get("third_place")), ("a 5th-place match", fmt.get("fifth_place"))) if on]
+    fifth = "matches for 5th to 8th place" if _placement_count(fmt, n) == 4 else "a 5th-place match"
+    extras = [x for x, on in (("a 3rd-place match", fmt.get("third_place")), (fifth, fmt.get("fifth_place"))) if on]
     text = _describe(fmt, n)
     return text + (f" Plus {' and '.join(extras)}." if extras else "")
 
@@ -161,6 +173,9 @@ def _describe(fmt: dict, n: int) -> str:
         if fmt["advance"] == 3:
             return (f"2 groups of {size_txt}, top 3 go through: group winners go straight to the semi-finals, "
                     "2nd and 3rd play quarter-finals.")
+        if fmt["advance"] == 4:
+            return (f"2 groups of {size_txt}, top 4 go to the quarter-finals (with groups of 4, everyone): "
+                    "1st v 4th and 2nd v 3rd across the groups.")
         adv = "winner" if fmt["advance"] == 1 else "top 2"
         return f"{fmt['groups']} groups of {size_txt}, {adv} of each group go to the knockout."
     size = 1 << math.ceil(math.log2(n))
@@ -201,6 +216,7 @@ def options(n: int, minutes_per_match: int, playoff_min: int | None = None, brea
         {"type": "league_playoff", "legs": 1, "playoff": 8},
         {"type": "groups_knockout", "groups": 2, "advance": 2},
         {"type": "groups_knockout", "groups": 2, "advance": 3},
+        {"type": "groups_knockout", "groups": 2, "advance": 4},
         {"type": "groups_knockout", "groups": 4, "advance": 2},
         {"type": "groups_knockout", "groups": 8, "advance": 2},
         {"type": "knockout"},
@@ -221,6 +237,7 @@ def options(n: int, minutes_per_match: int, playoff_min: int | None = None, brea
             "recommended": f == rec,
             "third_place_ok": third_place_ok(f, n),
             "fifth_place_ok": fifth_place_ok(f, n),
+            "placement_matches": _played_quarter_finals(f, n) == 4,   # 5th-8th place instead of one 5th-place match
         })
     out.sort(key=lambda o: (not o["recommended"], o["matches"]))
     return out
@@ -323,26 +340,39 @@ class _Builder:
 
 
 def _add_placing_matches(b: "_Builder", fmt: dict) -> None:
-    """3rd place (semi-final losers) and 5th place (quarter-final losers); the final stays the last match."""
+    """3rd place (semi-final losers) and 5th place (quarter-final losers: one match after two quarter-finals;
+    after four, a 5th-8th place round, then 5th and 7th place); the final stays the last match."""
     if not (fmt.get("third_place") or fmt.get("fifth_place")):
         return
     c = b.c
+    later = None
     ko = c.execute("SELECT id FROM stages WHERE kind='knockout' ORDER BY idx DESC LIMIT 1").fetchone()["id"]
     last = c.execute("SELECT MAX(round) FROM matches WHERE stage_id=?", (ko,)).fetchone()[0]
     rnd = lambda r: [m["id"] for m in c.execute(
         "SELECT id FROM matches WHERE stage_id=? AND round=? AND status<>'bye' AND slot<8 ORDER BY slot", (ko, r))]
     if fmt.get("fifth_place"):
         qf = rnd(last - 2)
-        if len(qf) != 2:
-            raise TournamentError("A 5th-place match needs exactly two quarter-finals.")
-        b.match(stage_id=ko, round=last - 1, slot=8, label="5th place", short_label="5P",
-                home_src=f"L{qf[0]}", away_src=f"L{qf[1]}")
+        if len(qf) == 2:
+            b.match(stage_id=ko, round=last - 1, slot=8, label="5th place", short_label="5P",
+                    home_src=f"L{qf[0]}", away_src=f"L{qf[1]}")
+        elif len(qf) == 4:  # the quarter-final losers play on: 5th-8th place, then 5th and 7th place
+            p1 = b.match(stage_id=ko, round=last - 1, slot=8, label="5th-8th place 1", short_label="P1",
+                         home_src=f"L{qf[0]}", away_src=f"L{qf[1]}")
+            p2 = b.match(stage_id=ko, round=last - 1, slot=9, label="5th-8th place 2", short_label="P2",
+                         home_src=f"L{qf[2]}", away_src=f"L{qf[3]}")
+            later = (p1, p2)  # 5th and 7th place come after the 3rd-place match in the night's order
+        else:
+            raise TournamentError("A 5th-place match needs quarter-finals.")
     if fmt.get("third_place"):
         sf = rnd(last - 1)
         if len(sf) != 2:
             raise TournamentError("A 3rd-place match needs semi-finals.")
         b.match(stage_id=ko, round=last, slot=8, label="3rd place", short_label="3P",
                 home_src=f"L{sf[0]}", away_src=f"L{sf[1]}")
+    if later:
+        p1, p2 = later
+        b.match(stage_id=ko, round=last, slot=9, label="5th place", short_label="5P", home_src=f"W{p1}", away_src=f"W{p2}")
+        b.match(stage_id=ko, round=last, slot=10, label="7th place", short_label="7P", home_src=f"L{p1}", away_src=f"L{p2}")
     b.seq += 1  # the final is played last
     c.execute("UPDATE matches SET seq=? WHERE stage_id=? AND round=? AND slot=0", (b.seq, ko, last))
 
@@ -404,6 +434,9 @@ def generate(conn, fmt: dict, shuffle: bool = True, rng: random.Random | None = 
                               home_src=src("B", 1), away_src=f"W{qf2}")
                 b.match(stage_id=ko, round=3, slot=0, label="Final", short_label="F",
                         home_src=f"W{sf1}", away_src=f"W{sf2}")
+            elif adv == 4:  # everyone (top 4) to the quarter-finals; each group's 1st and 2nd in opposite halves
+                first = [(None, src("A", 1), None, src("B", 4)), (None, src("B", 2), None, src("A", 3)),
+                         (None, src("B", 1), None, src("A", 4)), (None, src("A", 2), None, src("B", 3))]
             elif adv == 1:
                 first = [(None, src(letters[i], 1), None, src(letters[i + 1], 1)) for i in range(0, g, 2)]
             else:

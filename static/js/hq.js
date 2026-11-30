@@ -507,7 +507,8 @@
     ${(() => {
       const o = opts.find((x) => JSON.stringify(x.format) === chosenFormat) || {};
       return `${o.third_place_ok ? `<label class="check"><input type="checkbox" id="fx-3p" ${dv("fx-3p", "1") === "1" ? "checked" : ""}>3rd-place match (the semi-final losers)</label>` : ""}
-        ${o.fifth_place_ok ? `<label class="check"><input type="checkbox" id="fx-5p" ${dv("fx-5p", "1") === "1" ? "checked" : ""}>5th-place match (the quarter-final losers)</label>` : ""}`;
+        ${o.fifth_place_ok ? `<label class="check"><input type="checkbox" id="fx-5p" ${dv("fx-5p", "1") === "1" ? "checked" : ""}>${o.placement_matches
+          ? "Matches for 5th to 8th place (the quarter-final losers play two more)" : "5th-place match (the quarter-final losers)"}</label>` : ""}`;
     })()}
     <label class="check"><input type="checkbox" id="shuffle" ${dv("shuffle", "1") === "1" ? "checked" : ""}>Random draw (unticked keeps the order the teams were added)</label>
     <p class="muted">Set the start time, match lengths and number of PS4s under Settings first: consoles are planned when the fixtures are created.</p>

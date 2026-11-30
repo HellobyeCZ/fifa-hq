@@ -143,6 +143,9 @@ def match_json(m, teams, events_by_match, kinds, proj=None) -> dict:
     }
 
 
+PLACING_NAMES = {"P1": "5th-8th place", "P2": "5th-8th place", "7P": "7th place", "5P": "5th place", "3P": "3rd place"}
+
+
 def build_state() -> dict:
     teams = {t["id"]: dict(t) for t in conn.execute("SELECT * FROM teams ORDER BY id")}
     stage_rows = conn.execute("SELECT * FROM stages ORDER BY idx").fetchall()
@@ -169,8 +172,8 @@ def build_state() -> dict:
             rounds, placing = {}, {}
             for m in matches:
                 if m["stage_id"] == s["id"]:
-                    if m["short_label"] in ("3P", "5P"):  # 3rd and 5th place get their own column
-                        placing.setdefault(m["short_label"], []).append(m["id"])
+                    if m["short_label"] in PLACING_NAMES:  # placement matches are kept apart from the bracket
+                        placing.setdefault(PLACING_NAMES[m["short_label"]], []).append(m["id"])
                     else:
                         rounds.setdefault(m["round"], []).append(m["id"])
             entry["rounds"] = []
@@ -179,9 +182,9 @@ def build_state() -> dict:
                 n = len(rounds[r])
                 name = ("Final", "Semi-final", "Quarter-final")[back] if back < 3 else f"Round of {n * 2}"
                 entry["rounds"].insert(0, {"round": r, "name": name, "matches": rounds[r]})
-            for key, name in (("5P", "5th place"), ("3P", "3rd place")):
-                if key in placing:
-                    entry["rounds"].insert(len(entry["rounds"]) - 1, {"round": last, "name": name, "matches": placing[key]})
+            for name in dict.fromkeys(PLACING_NAMES.values()):
+                if name in placing:
+                    entry["rounds"].insert(len(entry["rounds"]) - 1, {"round": last, "name": name, "matches": placing[name]})
         stages.append(entry)
 
     playable = [m for m in matches if m["status"] != "bye"]

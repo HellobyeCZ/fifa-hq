@@ -132,6 +132,44 @@ def test_andel_format():
         assert seqs["5P"] < seqs["3P"] < seqs["F"]
 
 
+def test_everyone_to_the_quarter_finals():
+    """8 pairs, 2 groups of 4, top 4 through: 1st v 4th and 2nd v 3rd across the groups, then 3rd place and
+    5th-8th place, so every pair plays 6 matches and every place from 1 to 8 is decided."""
+    fmt = {"type": "groups_knockout", "groups": 2, "advance": 4, "third_place": True, "fifth_place": True}
+    assert engine.match_count(fmt, 8) == 12 + 4 + 2 + 1 + 1 + 4
+    rng = random.Random(11)
+    for trial in range(20):
+        conn = db.connect(":memory:")
+        _teams(conn, 8)
+        engine.generate(conn, fmt, rng=rng)
+        assert conn.execute("SELECT COUNT(*) FROM matches").fetchone()[0] == 24
+        play_out(conn, rng)
+        m = _by_label(conn)
+        sid = conn.execute("SELECT id FROM stages WHERE kind='groups'").fetchone()["id"]
+        table = {g: engine.standings(conn, sid, g) for g in "AB"}
+        pos = lambda g, p: table[g][p - 1]["team_id"]
+        both = lambda x: {x["home_id"], x["away_id"]}
+        assert both(m["QF1"]) == {pos("A", 1), pos("B", 4)} and both(m["QF2"]) == {pos("B", 2), pos("A", 3)}
+        assert both(m["QF3"]) == {pos("B", 1), pos("A", 4)} and both(m["QF4"]) == {pos("A", 2), pos("B", 3)}
+        loser = lambda x: x["away_id"] if engine.winner_side(x) == "home" else x["home_id"]
+        winner = lambda x: x["home_id"] if engine.winner_side(x) == "home" else x["away_id"]
+        assert both(m["P1"]) == {loser(m["QF1"]), loser(m["QF2"])} and both(m["P2"]) == {loser(m["QF3"]), loser(m["QF4"])}
+        assert both(m["5P"]) == {winner(m["P1"]), winner(m["P2"])} and both(m["7P"]) == {loser(m["P1"]), loser(m["P2"])}
+        played = {}
+        for x in conn.execute("SELECT * FROM matches"):
+            for t in (x["home_id"], x["away_id"]):
+                played[t] = played.get(t, 0) + 1
+        assert sorted(played.values()) == [6] * 8, played
+        seqs = {k: v["seq"] for k, v in m.items()}
+        assert seqs["F"] == max(seqs.values()) and seqs["3P"] < seqs["5P"] < seqs["7P"] < seqs["F"]
+        assert max(seqs["SF1"], seqs["SF2"]) < min(seqs["P1"], seqs["P2"])
+        st = [dict(r) for r in conn.execute("SELECT * FROM stages ORDER BY idx")]
+        names = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM teams")}
+        from app import archive
+        places = sorted(archive._live_placings(conn, st, names), key=lambda p: p["pos"])
+        assert [p["pos"] for p in places] == list(range(1, 9)) and len({p["team"] for p in places}) == 8
+
+
 def test_third_place_on_other_brackets():
     rng = random.Random(5)
     for fmt, n, extra in (({"type": "league_playoff", "legs": 1, "playoff": 4, "third_place": True}, 5, 1),
@@ -149,17 +187,21 @@ def test_third_place_on_other_brackets():
 
 def test_placing_matches_need_the_right_rounds():
     for fmt, n in (({"type": "league_playoff", "legs": 1, "playoff": 2, "third_place": True}, 4),
-                   ({"type": "knockout", "fifth_place": True}, 8)):
+                   ({"type": "knockout", "fifth_place": True}, 7),            # three quarter-finals
+                   ({"type": "groups_knockout", "groups": 2, "advance": 4}, 6),  # groups of 3
+                   ({"type": "groups_knockout", "groups": 4, "advance": 4}, 16)):
         try:
             engine.validate(fmt, n)
             raise AssertionError(f"expected an error for {fmt}")
         except engine.TournamentError:
             pass
     engine.validate({"type": "knockout", "fifth_place": True}, 6)  # 6 teams: two quarter-finals, two byes
+    engine.validate({"type": "knockout", "fifth_place": True}, 8)  # 8 teams: four quarter-finals, 5th-8th place
 
 
 def main():
     test_andel_format()
+    test_everyone_to_the_quarter_finals()
     test_third_place_on_other_brackets()
     test_placing_matches_need_the_right_rounds()
     test_et_points()

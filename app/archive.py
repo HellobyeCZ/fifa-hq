@@ -267,21 +267,17 @@ def _live_placings(conn, stages, names) -> list[dict]:
     if not last:
         return []
     if last["kind"] == "knockout":
-        rounds = conn.execute("SELECT * FROM matches WHERE stage_id=? AND status='confirmed' ORDER BY round DESC, slot",
-                              (last["id"],)).fetchall()
-        if not rounds:
-            return []
-        top = rounds[0]["round"]
+        played = conn.execute("SELECT * FROM matches WHERE stage_id=? AND status='confirmed'", (last["id"],)).fetchall()
+        by = {m["short_label"]: m for m in played}
+        sides = lambda m: ((m["home_id"], m["away_id"]) if engine.winner_side(m) == "home" else (m["away_id"], m["home_id"]))
         out = []
-        for m in rounds:
-            w = engine.winner_side(m)
-            if not w:
-                continue
-            lose = "away" if w == "home" else "home"
-            if m["round"] == top:
-                out += [{"pos": 1, "team": names[m[f"{w}_id"]]}, {"pos": 2, "team": names[m[f"{lose}_id"]]}]
-            elif m["round"] == top - 1:
-                out.append({"pos": 3, "team": names[m[f"{lose}_id"]]})
+        for key, pos in (("F", 1), ("3P", 3), ("5P", 5), ("7P", 7)):  # winner takes pos, loser pos + 1
+            if key in by and engine.winner_side(by[key]):
+                w, lose = sides(by[key])
+                out += [{"pos": pos, "team": names[w]}, {"pos": pos + 1, "team": names[lose]}]
+        if "F" in by and "3P" not in by:  # no 3rd-place match: both semi-final losers are 3rd
+            for sf in (m for m in played if m["short_label"].startswith("SF") and engine.winner_side(m)):
+                out.append({"pos": 3, "team": names[sides(sf)[1]]})
         return out
     table = engine.standings(conn, last["id"], "")
     return [{"pos": r["pos"], "team": r["name"]} for r in table[:4]]
