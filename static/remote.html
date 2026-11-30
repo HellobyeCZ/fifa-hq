@@ -6,19 +6,21 @@
 <meta name="theme-color" content="#0b1222">
 <title>Phone control</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="/static/css/base.css?v=4">
-<link rel="stylesheet" href="/static/css/hq.css?v=5">
+<link rel="stylesheet" href="/static/css/base.css?v=7">
+<link rel="stylesheet" href="/static/css/hq.css?v=7">
 <style>
   /* Phone layout: one column, tabs at the bottom within thumb reach. */
   body { padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
   main { max-width: 640px; margin: 0 auto; padding: 1rem; display: grid; gap: 1.4rem; }
   .site-top .brand { font-size: 1.45rem; overflow: hidden; text-overflow: ellipsis; }
   .site-top .conn { margin-left: auto; }
-  nav.tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: grid; grid-template-columns: repeat(4, 1fr);
+  nav.tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: grid; grid-template-columns: repeat(5, 1fr);
     background: var(--night-deep); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
   nav.tabs button { min-height: 60px; box-shadow: inset 0 3px 0 transparent; }
   nav.tabs button[aria-current="page"] { box-shadow: inset 0 3px 0 var(--amber); }
   .mh .n { font-size: 1.5rem; }
+  .table-grid { display: grid; gap: 0.4rem; }
+  main.view-standings { gap: 2rem; }
   .live-match .mh .sc { font-size: 3.6rem; }
 </style>
 </head>
@@ -30,7 +32,8 @@
   <main id="view"></main>
   <nav class="tabs" id="tabs" aria-label="Sections">
     <button data-tab="match">Match</button>
-    <button data-tab="fixtures">Fixtures</button>
+    <button data-tab="fixtures">Schedule</button>
+    <button data-tab="standings">Table</button>
     <button data-tab="teams">Teams</button>
     <button data-tab="share">Share</button>
   </nav>
@@ -68,7 +71,7 @@
     </form>
   </div>
 
-  <script src="/static/js/common.js?v=3"></script>
-  <script src="/static/js/hq.js?v=11"></script>
+  <script src="/static/js/common.js?v=6"></script>
+  <script src="/static/js/hq.js?v=14"></script>
 </body>
 </html>

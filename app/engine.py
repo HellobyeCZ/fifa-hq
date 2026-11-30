@@ -508,6 +508,25 @@ def resolve_src(conn, src: str) -> int | None:
     return None
 
 
+def project_src(conn, src: str, cache: dict | None = None) -> int | None:
+    """Who would fill a group-position slot if the group ended now ("S1:A:2" -> 2nd in group A today), once the
+    group has a confirmed result. Winner/loser slots aren't guessed."""
+    if not src or src[0] != "S":
+        return None
+    sid, grp, pos = src[1:].split(":")
+    key = (int(sid), grp)
+    if cache is None or key not in cache:
+        played = conn.execute("SELECT 1 FROM matches WHERE stage_id=? AND grp=? AND status='confirmed' LIMIT 1",
+                              key).fetchone()
+        table = standings(conn, *key) if played else []
+        if cache is not None:
+            cache[key] = table
+    else:
+        table = cache[key]
+    pos = int(pos)
+    return table[pos - 1]["team_id"] if len(table) >= pos else None
+
+
 def resolve(conn) -> None:
     """Re-derive which teams play the not-yet-started knockout matches."""
     conn.execute("UPDATE matches SET home_id=NULL WHERE status='scheduled' AND home_src IS NOT NULL AND home_src<>'BYE'")

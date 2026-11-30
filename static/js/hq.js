@@ -4,7 +4,7 @@
   const { api, esc, toast, sideName, sideColor, minute, icon, store } = HQ;
   const view = document.getElementById("view");
   const DESK = document.body.dataset.layout === "desk";
-  const TABS = DESK ? ["match", "teams", "share"] : ["match", "fixtures", "teams", "share"];
+  const TABS = ["match", "fixtures", "standings", "teams", "share"];
   const TAB_KEY = DESK ? "hq_tab_desk" : "hq_tab";
   let st = null, byId = {}, net = null, formats = null;
   let tab = TABS.includes(store.get(TAB_KEY)) ? store.get(TAB_KEY) : "match";
@@ -238,8 +238,8 @@
         <button class="btn btn-quiet" style="margin-left:auto" data-act="skip-tally" data-id="${last.id}">Skip</button></div>
         ${matchHead(last, true)}<h3>Who scored?</h3>${scorersForm(last)}</section>`;
     }
-    if (live) html += liveView(live);
-    else if (fin) html += confirmView(fin);
+    if (live) html += liveView(live) + afterThis(cs.console, nxt ? [nxt] : [], "Next");
+    else if (fin) html += confirmView(fin) + afterThis(cs.console, nxt ? [nxt] : [], "Next");
     else if (nxt) html += nextView(nxt);
     else if (!st.tournament.champion) html += `<section class="panel"><h2>Waiting</h2><p class="muted">The next match on ${psLabel(cs.console)} is decided when the current round is complete.</p></section>`;
     return `<div class="console-panel${two() && DESK && cs.console === activeConsole ? " active" : ""}">${html}</div>`;
@@ -287,7 +287,6 @@
   }
 
   function nextView(m) {
-    const later = st.timetable_ids.map((id) => byId[id]).filter((x) => x.id !== m.id && (x.console || 1) === (m.console || 1)).slice(0, 3);
     return `<section class="next-panel">
       <div class="row"><span class="chip chip-yellow">Next up</span><span class="label">${esc(m.label)}</span>
         ${m.planned_start ? `<span class="label num">planned for ${hhmm(m.planned_start)}</span>` : ""}</div>
@@ -299,8 +298,17 @@
       <details style="margin-top:.6rem"><summary>Enter the result without live tracking</summary>${resultForm(m, `q${m.id}`, "Save result")}</details>
       ${videoBlock(m)}
     </section>
-    ${later.length ? `<section><h3>After this on ${psLabel(m.console)}</h3><ul class="after-this">${later.map((x) => `<li>
-        <span class="num">${hhmm(x.planned_start)}</span>${kit(x.home)}<span>${esc(sideName(x.home))}</span><span class="muted">v</span><span>${esc(sideName(x.away))}</span>${kit(x.away)}</li>`).join("")}</ul></section>` : ""}`;
+    ${afterThis(m.console, [m], "After this")}`;
+  }
+
+  // The next few matches on one console (the timetable already has them in order).
+  function afterThis(consoleNo, first, title) {
+    const skip = new Set(first.map((x) => x.id));
+    const later = [...first.filter((x) => title === "Next"), ...st.timetable_ids.map((id) => byId[id])
+      .filter((x) => !skip.has(x.id) && (x.console || 1) === (consoleNo || 1))].slice(0, 3);
+    if (!later.length) return "";
+    return `<section><h3>${title}${two() ? ` on ${psLabel(consoleNo)}` : ""}</h3><ul class="after-this">${later.map((x) => `<li>
+        <span class="num">${hhmm(x.planned_start)}</span>${kit(x.home)}<span>${esc(sideName(x.home))}</span><span class="muted">v</span><span>${esc(sideName(x.away))}</span>${kit(x.away)}</li>`).join("")}</ul></section>`;
   }
 
   // ------------------------------------------------------------------ Fixtures tab
@@ -311,22 +319,40 @@
     const upcoming = st.timetable_ids.map((id) => byId[id]);
     const t = st.tournament;
     const info = `<p class="muted">${two() ? "2 PS4s. " : ""}Group matches ${t.minutes_per_match} min, playoffs ${t.minutes_per_playoff} min${t.break_minutes ? `, ${t.break_minutes} min break before the playoffs` : ""}. Times move as matches finish.</p>`;
-    return `${info}${played.length ? `<section><h3>Live and played</h3><ul class="fx">${played.map(fixtureRow).join("")}</ul></section>` : ""}
-      ${upcoming.length ? `<section><h3>Coming up</h3><ul class="fx">${upcoming.map(fixtureRow).join("")}</ul></section>` : ""}`;
+    const list = (ms) => (two() ? slotList(ms) : `<ul class="fx">${ms.map((m) => fixtureRow(m)).join("")}</ul>`);
+    return `${info}${played.length ? `<section><h3>Live and played</h3>${list(played)}</section>` : ""}
+      ${upcoming.length ? `<section><h3>Coming up</h3>${list(upcoming)}</section>` : ""}`;
   }
 
-  function fixtureRow(m) {
+  // Two PS4s: matches that start together share a row, one column per console.
+  function slotList(ms) {
+    const rows = [];
+    for (const m of ms) {
+      const t = m.started_at || m.planned_start || 0, c = m.console || 1;
+      let r = rows.slice(-3).find((x) => !x.cells[c] && Math.abs(t - x.t) <= 300);
+      if (!r) { r = { t, cells: {} }; rows.push(r); }
+      r.cells[c] = m;
+    }
+    const cons = Array.from({ length: st.tournament.consoles }, (_, i) => i + 1);
+    return `<div class="slots" style="--n:${cons.length}">
+      <div class="slot slot-head"><span></span>${cons.map((c) => `<span>${psLabel(c)}</span>`).join("")}</div>
+      ${rows.map((r) => `<div class="slot"><span class="slot-t num">${hhmm(r.t)}</span>
+        ${cons.map((c) => r.cells[c] ? `<ul class="fx">${fixtureRow(r.cells[c], true)}</ul>` : `<span class="slot-free">${psLabel(c)} free</span>`).join("")}</div>`).join("")}
+    </div>`;
+  }
+
+  function fixtureRow(m, inSlot = false) {
     const name = (s) => `<span class="${s.team ? "" : "tbd"}">${esc(sideName(s))}</span>`;
     const mid = m.status === "scheduled" ? `<span class="muted">v</span>` : `${m.home_goals}–${m.away_goals}`;
     const chip = { live: `<span class="chip chip-live">Live</span>`, finished: `<span class="chip">To confirm</span>`, confirmed: "", scheduled: "" }[m.status] || "";
     const pens = m.pen_home !== null ? `${m.pen_home}–${m.pen_away} on penalties` : m.decided === "et" ? "after extra time" : "";
     const isOpen = open.has(m.id);
-    return `<li><button class="fx-row" data-act="toggle-fx" data-id="${m.id}" aria-expanded="${isOpen}">
-        <span class="seq num">${hhmm(m.started_at || m.planned_start) || m.seq}</span>
+    return `<li><button class="fx-row${inSlot ? " in-slot" : ""}" data-act="toggle-fx" data-id="${m.id}" aria-expanded="${isOpen}">
+        ${inSlot ? "" : `<span class="seq num">${hhmm(m.started_at || m.planned_start) || m.seq}</span>`}
         <span class="t">${m.home.team ? `<span class="dot" style="--c:${esc(m.home.team.color)}"></span>` : ""}${name(m.home)}</span>
         <span class="mid">${mid}</span>
         <span class="t a">${name(m.away)}${m.away.team ? `<span class="dot" style="--c:${esc(m.away.team.color)}"></span>` : ""}</span>
-        <span class="sub">${two() ? `<span class="chip">${psLabel(m.console)}</span>` : ""}${esc(m.label)}${pens ? `, ${pens}` : ""}${m.note ? `. ${esc(m.note)}` : ""} ${chip}</span>
+        <span class="sub">${two() ? `<span class="chip ps">${psLabel(m.console)}</span>` : ""}${esc(m.label)}${pens ? `, ${pens}` : ""}${m.note ? `. ${esc(m.note)}` : ""} ${chip}</span>
       </button>${isOpen ? `<div class="fx-open">${fixtureActions(m)}</div>` : ""}</li>`;
   }
 
@@ -358,32 +384,56 @@
 
   function renderStandings() {
     if (!st.tournament.exists) return `<p class="muted">Tables appear once the fixtures are created.</p>`;
-    const live = byId[st.live_id] || byId[st.finished_id];
-    const playing = new Set(live ? [live.home.team?.id, live.away.team?.id] : []);
+    const playing = playingIds();
     const q = qualifyCount();
     const active = st.stages.find((s) => !s.complete) || st.stages[st.stages.length - 1];
     const ordered = [active, ...st.stages.filter((s) => s !== active)];
     return ordered.map((s) => {
       if (s.kind !== "knockout") {
-        const tables = s.groups.map((g) => `${s.groups.length > 1 ? `<h3>Group ${esc(g.grp)}</h3>` : ""}<table class="mini">
-          <thead><tr><th></th><th class="t">Team</th><th title="Played">P</th><th title="Won">W</th><th title="Drawn">D</th><th title="Lost">L</th><th title="Goal difference">GD</th><th title="Points">Pts</th></tr></thead>
-          <tbody>${g.table.map((r) => `<tr class="${r.pos <= q ? "q" : ""} ${playing.has(r.team_id) ? "playing" : ""}"><td class="muted">${r.pos}</td>
-            <td class="t"><span class="kit" style="--c:${esc(r.color)}"></span><span>${esc(r.name)}</span></td>
-            <td>${r.p}</td><td>${r.w}</td><td>${r.d}</td><td>${r.l}</td><td>${r.gd > 0 ? "+" : ""}${r.gd}</td><td class="pts">${r.pts}</td></tr>`).join("")}</tbody></table>`).join("");
-        const notes = [q ? (s.kind === "groups" ? (q === 1 ? "Group winners go through." : `Top ${q} go through.`) : `Top ${q} reach the ${q === 2 ? "final" : "playoffs"}.`) : "",
-          st.tournament.group_draws === "extra_time" ? "Extra-time win 2 pts, loss 1 pt." : ""].filter(Boolean).join(" ");
-        return `<section><h3 style="margin-top:0">${esc(s.name)}</h3>${tables}${notes ? `<p class="legend">${notes}</p>` : ""}</section>`;
+        return `<section><h3 style="margin-top:0">${esc(s.name)}</h3>${groupTables(s, q, playing)}</section>`;
       }
       return `<section><h3 style="margin-top:0">${esc(s.name)}</h3>${s.rounds.map((r) => `<div class="ko-round"><h3>${esc(r.name)}</h3>${r.matches.map((id) => koTie(byId[id])).join("")}</div>`).join("")}</section>`;
     }).join("");
+  }
+
+  function playingIds() {
+    return new Set((st.console_state || []).flatMap((c) => [byId[c.live_id], byId[c.finished_id]]).filter(Boolean).flatMap((m) => [m.home.team?.id, m.away.team?.id]));
+  }
+
+  function groupTables(s, q, playing) {
+        const tables = s.groups.map((g) => `<div class="grp">${s.groups.length > 1 ? `<h3>Group ${esc(g.grp)}</h3>` : ""}<table class="mini">
+          <thead><tr><th></th><th class="t">Team</th><th title="Played">P</th><th title="Won">W</th><th title="Drawn">D</th><th title="Lost">L</th><th title="Goal difference">GD</th><th title="Points">Pts</th></tr></thead>
+          <tbody>${g.table.map((r) => `<tr class="${r.pos <= q ? "q" : ""} ${playing.has(r.team_id) ? "playing" : ""}"><td class="muted">${r.pos}</td>
+            <td class="t"><span class="tc"><span class="kit" style="--c:${esc(r.color)}"></span><span>${esc(r.name)}</span></span></td>
+            <td>${r.p}</td><td>${r.w}</td><td>${r.d}</td><td>${r.l}</td><td>${r.gd > 0 ? "+" : ""}${r.gd}</td><td class="pts">${r.pts}</td></tr>`).join("")}</tbody></table></div>`).join("");
+        const notes = [q ? (s.kind === "groups" ? (q === 1 ? "Group winners go through." : `Top ${q} go through.`) : `Top ${q} reach the ${q === 2 ? "final" : "playoffs"}.`) : "",
+          st.tournament.group_draws === "extra_time" ? "Extra-time win 2 pts, loss 1 pt." : ""].filter(Boolean).join(" ");
+        return `${tables}${notes ? `<p class="legend">${notes}</p>` : ""}`;
+  }
+
+  // Standings tab: every table, and the knockout pyramid filled from the tables as they stand.
+  function renderStandingsTab() {
+    if (!st.tournament.exists) return `<section class="panel"><h2>No fixtures yet</h2><p class="muted">Tables and the bracket appear once the fixtures are created.</p></section>`;
+    const q = qualifyCount(), playing = playingIds();
+    const ko = st.stages.find((s) => s.kind === "knockout");
+    const koFirst = ko && ko.started;
+    const parts = st.stages.filter((s) => s.kind !== "knockout").map((s) => `<section class="tables-sec"><h2>${esc(s.name)}</h2>
+      <div class="table-grid">${groupTables(s, q, playing)}</div></section>`);
+    if (ko) {
+      const b = HQ.bracket(st, byId, ko);
+      const note = b.projected ? `<p class="muted">Places still open are filled from the tables as they stand now.</p>` : "";
+      parts[koFirst ? "unshift" : "push"](`<section class="ko-sec"><h2>${esc(ko.name)}</h2>${note}${b.html}</section>`);
+    }
+    return parts.join("");
   }
 
   function koTie(m) {
     if (m.status === "bye") return "";
     const done = m.status === "confirmed" || m.status === "live" || m.status === "finished";
     const line = (side) => {
-      const s = m[side], cls = !s.team ? "tbd" : m.winner ? (m.winner === side ? "win" : "lose") : "";
-      return `<span class="tm ${cls}">${kit(s)}<span>${esc(sideName(s))}</span></span><span class="g num">${done ? (side === "home" ? m.home_goals : m.away_goals) : ""}</span>`;
+      const s = m[side], cls = !s.team ? (s.projected ? "proj" : "tbd") : m.winner ? (m.winner === side ? "win" : "lose") : "";
+      const name = !s.team && s.projected ? `${esc(s.projected.name)} <small>${esc(s.label)}</small>` : esc(sideName(s));
+      return `<span class="tm ${cls}">${s.team ? kit(s) : kit({ team: s.projected })}<span>${name}</span></span><span class="g num">${done ? (side === "home" ? m.home_goals : m.away_goals) : ""}</span>`;
     };
     const extra = m.pen_home !== null ? `${m.pen_home}–${m.pen_away} on penalties` : m.decided === "et" ? "after extra time" : m.status === "live" ? "Live" : "";
     return `<div class="ko-tie">${line("home")}${line("away")}${extra ? `<small>${esc(extra)}</small>` : ""}</div>`;
@@ -513,15 +563,15 @@
     view.className = DESK && tab === "match" ? "matchday" : `view-${tab}`;
     if (DESK && tab === "match") {
       view.classList.toggle("two", st.tournament.exists && two());
-      const matchCols = st.tournament.exists && two()
-        ? st.console_state.map((cs, i) => `<div class="col"><h2 class="col-title">${psLabel(cs.console)}<small>${cs.console === activeConsole ? "keys act here" : `press ${cs.console} for keys`}</small></h2>${i === 0 ? matchTop() : ""}${consoleView(cs)}</div>`).join("")
-        : `<div class="col"><h2 class="col-title">Match</h2>${renderMatch()}</div>`;
-      view.innerHTML = `${matchCols}
-        <div class="col side-col"><h2 class="col-title">Schedule</h2>${renderFixtures()}</div>
-        <div class="col side-col standings"><h2 class="col-title">Standings</h2>${renderStandings()}</div>`;
+      const standings = `<div class="col side-col standings"><h2 class="col-title">Standings</h2>${renderStandings()}</div>`;
+      // two PS4s: the consoles side by side and the tables; the full schedule has its own tab
+      view.innerHTML = st.tournament.exists && two()
+        ? st.console_state.map((cs, i) => `<div class="col"><h2 class="col-title">${psLabel(cs.console)}<small>${cs.console === activeConsole ? "keys act here" : `press ${cs.console} for keys`}</small></h2>${i === 0 ? matchTop() : ""}${consoleView(cs)}</div>`).join("") + standings
+        : `<div class="col"><h2 class="col-title">Match</h2>${renderMatch()}</div>
+          <div class="col side-col"><h2 class="col-title">Schedule</h2>${renderFixtures()}</div>${standings}`;
       return;
     }
-    view.innerHTML = { match: renderMatch, fixtures: renderFixtures, teams: renderTeams, share: renderShare }[tab]();
+    view.innerHTML = { match: renderMatch, fixtures: renderFixtures, standings: renderStandingsTab, teams: renderTeams, share: renderShare }[tab]();
   }
 
   async function refresh() {
@@ -871,7 +921,7 @@
 
   // ------------------------------------------------------------------ tabs, PIN, start
   function setTab(t) {
-    tab = TABS.includes(t) ? t : "match";  // the laptop has no Fixtures tab: fixtures sit beside the match
+    tab = TABS.includes(t) ? t : "match";
     store.set(TAB_KEY, tab); window.scrollTo(0, 0); render();
   }
   document.getElementById("tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-tab]"); if (b) setTab(b.dataset.tab); });

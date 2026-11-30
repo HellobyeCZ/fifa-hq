@@ -119,15 +119,22 @@ def _club(teams: dict, tid) -> str:
     return t["club"] if t else ""
 
 
-def match_json(m, teams, events_by_match, kinds) -> dict:
+def _projected(m, side, teams, proj):
+    """A knockout slot still waiting for its group: the pair holding that position in the table right now."""
+    if m[f"{side}_id"] or proj is None or m["status"] != "scheduled":
+        return None
+    return team_info(teams, engine.project_src(conn, m[f"{side}_src"], proj))
+
+
+def match_json(m, teams, events_by_match, kinds, proj=None) -> dict:
     return {
         "id": m["id"], "stage_id": m["stage_id"], "knockout": kinds.get(m["stage_id"]) == "knockout",
         "seq": m["seq"], "grp": m["grp"], "round": m["round"], "slot": m["slot"],
         "label": m["label"], "short_label": m["short_label"], "status": m["status"], "clock": m["clock"],
         "home": {"team": team_info(teams, m["home_id"]), "club": m["home_club"] or _club(teams, m["home_id"]),
-                 "label": engine.describe_src(conn, m["home_src"])},
+                 "label": engine.describe_src(conn, m["home_src"]), "src": m["home_src"], "projected": _projected(m, "home", teams, proj)},
         "away": {"team": team_info(teams, m["away_id"]), "club": m["away_club"] or _club(teams, m["away_id"]),
-                 "label": engine.describe_src(conn, m["away_src"])},
+                 "label": engine.describe_src(conn, m["away_src"]), "src": m["away_src"], "projected": _projected(m, "away", teams, proj)},
         "home_goals": m["home_goals"], "away_goals": m["away_goals"],
         "pen_home": m["pen_home"], "pen_away": m["pen_away"], "decided": m["decided"], "note": m["note"],
         "winner": engine.winner_side(m), "started_at": m["started_at"], "ended_at": m["ended_at"],
@@ -144,7 +151,8 @@ def build_state() -> dict:
     for e in conn.execute("SELECT * FROM events ORDER BY match_id, COALESCE(minute, 999), created_at"):
         events_by_match.setdefault(e["match_id"], []).append(event_json(e))
     rows = conn.execute("SELECT * FROM matches ORDER BY seq").fetchall()
-    matches = [match_json(m, teams, events_by_match, kinds) for m in rows]
+    proj = {}
+    matches = [match_json(m, teams, events_by_match, kinds, proj) for m in rows]
 
     stages = []
     for s in stage_rows:

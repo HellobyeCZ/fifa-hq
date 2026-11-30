@@ -112,26 +112,27 @@
   }
 
   // ---------------------------------------------------------- bracket
-  function tieHtml(m) {
-    if (m.status === "bye") {
-      const s = m.home.team ? m.home : m.away;
-      return `<div class="tie bye"><div class="row">${kit(s)}<span>${esc(sideName(s))}</span><span class="muted">bye</span></div></div>`;
-    }
-    const done = m.status !== "scheduled";
-    const row = (s, side) => {
-      const g = side === "home" ? m.home_goals : m.away_goals;
-      const p = side === "home" ? m.pen_home : m.pen_away;
-      const cls = !s.team ? "tbd" : m.winner ? (m.winner === side ? "win" : "lose") : "";
-      return `<div class="row">${kit(s)}<span class="${cls}">${esc(sideName(s))}</span>
-        <span>${done ? `<span class="g">${g}</span>${p !== null ? `<span class="p">(${p})</span>` : ""}` : ""}</span></div>`;
-    };
-    const aet = m.decided === "et" ? `<div class="muted" style="font-size:.8em;text-align:right">aet</div>` : "";
-    return `<div class="tie${m.status === "live" ? " live" : ""}">${row(m.home, "home")}${row(m.away, "away")}${aet}</div>`;
+  // During the group stage the screen swaps between the tables (20 s) and the bracket as it would be now (12 s).
+  let mainView = "tables";
+  function rotate() {
+    mainView = mainView === "tables" ? "bracket" : "tables";
+    if (st) renderMain();
+    setTimeout(rotate, mainView === "tables" ? 20000 : 12000);
   }
+  setTimeout(rotate, 20000);
 
   function renderBracket(stage) {
-    const cols = stage.rounds.map((r) => `<div class="col"><h3>${esc(r.name)}</h3><div class="stack">${r.matches.map((id) => tieHtml(byId[id])).join("")}</div></div>`).join("");
-    $("main-panel").innerHTML = `<h2>${esc(stage.name)}</h2><div class="bracket" style="height:calc(100% - 3rem)">${cols}</div>`;
+    const b = HQ.bracket(st, byId, stage);
+    $("main-panel").innerHTML = `<h2>${esc(stage.name)}${b.projected ? `<small>If the groups ended now</small>` : ""}</h2>${b.html}`;
+  }
+
+  function renderMain() {
+    if (!st.stages.length) { $("main-panel").innerHTML = ""; return; }
+    const active = st.stages.find((s) => !s.complete) || st.stages[st.stages.length - 1];
+    const ko = st.stages.find((s) => s.kind === "knockout");
+    if (active.kind === "knockout") renderBracket(active);
+    else if (mainView === "bracket" && ko) renderBracket(ko);
+    else renderTables(active);
   }
 
   // ---------------------------------------------------------- side lists
@@ -162,10 +163,7 @@
     $("t-progress").textContent = t.exists ? `${two() ? `PS4 ${myConsole}, ` : ""}match ${Math.min(t.played + busyNow, t.total) || 0} of ${t.total}` : "";
     renderBoard();
     renderSide();
-    if (!st.stages.length) { $("main-panel").innerHTML = ""; return; }
-    const active = st.stages.find((s) => !s.complete) || st.stages[st.stages.length - 1];
-    if (active.kind === "knockout") renderBracket(active);
-    else renderTables(active);
+    renderMain();
   }
 
   async function refresh() {

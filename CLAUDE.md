@@ -6,7 +6,7 @@ Local tournament app for 2v2 EA FC 24 couch tournaments on PS4. Fixed pairs, one
 
 - Start: `bash start-mac.command` (creates `.venv`, installs `requirements.txt`, runs `python -m app.main`, keeps the Mac awake). Windows: `start-windows.bat`.
 - Port and PIN live in `data/config.json` (created on first run, PIN printed in the terminal).
-- Tests: `.venv/bin/python -m tests.test_engine` simulates every format for 2 to 20 teams through to a champion. Run it after any change to `app/engine.py`. Also `tests.test_db`, `tests.test_scoring`, `tests.test_archive`, `tests.test_teams`, `tests.test_schedule`, `tests.test_consoles`, `tests.test_undo`, `tests.test_importer` (reads the nine spreadsheets from `~/Downloads`), `tests.test_capture`, `tests.test_scorebug`. Plain scripts with `assert`, no pytest.
+- Tests: `.venv/bin/python -m tests.test_engine` simulates every format for 2 to 20 teams through to a champion. Run it after any change to `app/engine.py`. Also `tests.test_db`, `tests.test_scoring`, `tests.test_archive`, `tests.test_teams`, `tests.test_schedule`, `tests.test_consoles`, `tests.test_undo`, `tests.test_bracket`, `tests.test_importer` (reads the nine spreadsheets from `~/Downloads`), `tests.test_capture`, `tests.test_scorebug`. Plain scripts with `assert`, no pytest.
 - `FIFA_HQ_DATA=/path` runs the app on another data folder (db, config, clips). Use it for UI testing so `data/fifa.db` stays untouched.
 
 ## Layout
@@ -19,14 +19,14 @@ Local tournament app for 2v2 EA FC 24 couch tournaments on PS4. Fixed pairs, one
 - `app/players.py`: canonical player and club names across tournaments (`canonical()`, `ALIASES`, `canonical_club()`, `CLUB_ALIASES`). `archive.club_stats()` builds the Clubs view from the snapshots.
 - `app/importer.py`: one-off import of the old Andel spreadsheets, with per-file layouts, the hand-checked extra-time list and hard checks against the sheets' own numbers.
 - `static/`: plain HTML, CSS and JS, no build step, no CDN (fonts are bundled so it works offline).
-  - `hq.html` + `js/hq.js`: control page for the laptop (`data-layout="desk"`: Matchday = match, fixtures and standings in three columns; Teams and format; Share), PIN protected.
+  - `hq.html` + `js/hq.js`: control page for the laptop (`data-layout="desk"`), PIN protected. Tabs: Matchday (one PS4: match, schedule and standings in three columns; two PS4s: PS4 1, PS4 2 and standings), Schedule (with two PS4s, one row per start time and one column per console, `slotList`), Standings (tables plus the knockout pyramid), Teams and format, Share.
   - `remote.html`: the same `js/hq.js` laid out for a phone (`data-layout="phone"`, bottom tabs). Shared control styles are in `css/hq.css`; each page keeps its own layout CSS.
   - `screen.html` + `js/screen.js`: big-screen display, goal takeovers, replay player.
   - `highlights.html` + `js/highlights.js`: timelines, clips, goal of the tournament vote.
   - `archive.html` + `js/archive.js`: past tournaments and all-time stats, read-only.
   - `reel.html` + `js/reel.js` + `css/reel.css`: the highlights reel (`HQ.Reel(root)`, `update(state)`), every goal clip on a loop; also embedded at the top of `/highlights`.
 - Scorers are named per goal event (`PATCH /api/events/{id}` with `player`; "own goal" is credited to the side that benefits). Confirming a result calls `scoring.ensure_goal_events` so a typed-in result has one goal event per goal. Red cards are counted per player with `PUT /api/matches/{id}/tally` and `"goals": null`.
-  - `js/common.js`: API helper (sends `X-PIN`), live WebSocket with reconnect, `toast(msg, isError, undo)` (with an Undo button), `ask({title, body, ok, danger})` (styled confirm, returns a Promise), `siteNav(current)` (the shared page links in `.site-top`), shared helpers.
+  - `js/common.js`: API helper (sends `X-PIN`), live WebSocket with reconnect, `toast(msg, isError, undo)` (with an Undo button), `ask({title, body, ok, danger})` (styled confirm, returns a Promise), `siteNav(current)` (the shared page links in `.site-top`), `bracket(st, byId, stage)` (the knockout pyramid used by `/hq` and `/screen`: columns from the first round to the final, built back from the final through `W<id>` sources, placement matches in their own column), shared helpers.
   - `index.html`: start page, what's live and links to every page.
 - Undo: `hq.js` keeps the last action (`done(msg, undo)`); the toast's Undo, U or Cmd+Z reverses it (delete the event, re-add it, reset or resume the match, `POST /api/matches/{id}/unconfirm`). Unconfirm refuses once a match fed by `W<id>`/`L<id>` has started. Dangerous actions with no undo (reset, delete a pair, start over) use `HQ.ask`.
 - Keyboard (laptop only, `onKey` in `hq.js`): G/H goal sheet, 1…n pick the scorer inside it, K kick off, E end match, U undo, ? help, 1/2 choose the console the keys act on.
@@ -38,6 +38,7 @@ Local tournament app for 2v2 EA FC 24 couch tournaments on PS4. Fixed pairs, one
 - Formats can add `third_place` / `fifth_place` (source `L<match>` = loser); `groups_knockout` with `advance: 3` (2 groups) is the Andel shape: group winners straight to the semis. The final has `short_label` `F` and is always last.
 - Each pair plays as one EA FC club all tournament: `teams.club`, set on the Teams tab, plus `teams.code`, the club's code in the game's score display (guessed by `players.guess_code`, editable). Kick-off copies the club into `matches.home_club`/`away_club` (a club sent to `/start` overrides it for that match).
 - Events: `goal`, `yellow`, `red`, with `status` provisional or confirmed and `source` manual or auto. Adding or deleting a goal changes the score.
+- Knockout slots not filled yet carry `projected` in the state: the pair holding that group position now (`engine.project_src`), once that group has a confirmed result. Winner/loser slots aren't guessed. `/screen` swaps between the tables (20 s) and the projected bracket (12 s) during the group stage.
 - Knockout slots are filled from source strings: `S<stage>:<group>:<pos>` (group position), `W<match>` (winner), `BYE`. `engine.resolve()` re-derives them after every result change.
 - Formats are JSON in `settings.format`: `league`, `league_playoff`, `groups_knockout`, `knockout`. `engine.recommend(n)` picks the default by team count.
 - Standings: 3 points for a win, 1 for a draw; a league/group match with `decided` = `et` or `pens` gives 2 to the winner and 1 to the loser (house rule, setting `group_draws`, `engine.check_result` validates). Then goal difference, goals scored, head-to-head, name.

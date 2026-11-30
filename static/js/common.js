@@ -121,7 +121,58 @@ const HQ = (() => {
     return h ? `${h} h${m ? ` ${m} min` : ""}` : `${m} min`;
   }
 
+  const clock = (ts) => { const d = new Date(ts * 1000); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+
+  // The knockout as a pyramid: the first round on the left, the final on the right, each tie level with the
+  // ties it comes from. A slot still waiting for its group shows who holds that place in the table now.
+  // Placement matches (3rd, 5th) sit under it. Returns { html, projected } (projected: a slot was filled from
+  // the current table).
+  function bracket(st, byId, stage) {
+    const ms = stage.rounds.flatMap((r) => r.matches).map((id) => byId[id]).filter(Boolean);
+    if (!ms.length) return { html: "", projected: false };
+    const roundOf = {};
+    stage.rounds.forEach((r) => r.matches.forEach((id) => { roundOf[id] = r.name; }));
+    const final = ms.find((m) => m.short_label === "F") || ms[ms.length - 1];
+    const feeders = (m) => ["home", "away"].map((s) => m[s].src || "").filter((x) => x[0] === "W").map((x) => byId[+x.slice(1)]).filter(Boolean);
+    // each column is a list of groups: the ties feeding one tie of the next column (empty keeps the spacing)
+    const cols = [], inTree = new Set();
+    for (let groups = [[final]]; groups.flat().length; groups = groups.flat().map(feeders)) {
+      cols.unshift(groups);
+      groups.flat().forEach((m) => inTree.add(m.id));
+    }
+    const extra = ms.filter((m) => !inTree.has(m.id) && m.status !== "bye");
+    let projected = false;
+    const two = st.tournament.consoles > 1;
+    const side = (m, key) => {
+      const s = m[key], t = s.team || s.projected, played = m.status !== "scheduled" && m.status !== "bye";
+      if (!s.team && s.projected) projected = true;
+      const cls = s.team ? (m.winner ? (m.winner === key ? "win" : "lose") : "") : s.projected ? "proj" : "tbd";
+      const pen = m[`pen_${key}`];
+      return `<div class="pt-side ${cls}"><span class="kit" style="--c:${esc(t ? t.color : "transparent")}"></span>
+        <span class="pt-n">${esc(t ? t.name : s.label || "TBD")}${!s.team && s.projected ? `<small>${esc(s.label)}</small>` : ""}</span>
+        ${played ? `<b class="pt-g">${m[`${key}_goals`]}${pen !== null ? `<small>(${pen})</small>` : ""}</b>` : ""}</div>`;
+    };
+    const tie = (m) => {
+      if (m.status === "bye") {
+        const s = m.home.team ? m.home : m.away;
+        return `<div class="pt bye"><div class="pt-meta">Bye</div><div class="pt-side"><span class="kit" style="--c:${esc(sideColor(s))}"></span><span class="pt-n">${esc(sideName(s))}</span></div></div>`;
+      }
+      const when = m.status === "live" ? `<span class="chip chip-live">Live</span>`
+        : m.status === "finished" ? "Full time"
+        : m.status === "confirmed" ? (m.pen_home !== null ? "On penalties" : m.decided === "et" ? "After extra time" : "")
+        : m.planned_start ? `${clock(m.planned_start)}${two ? `, PS4 ${m.console || 1}` : ""}` : "";
+      return `<div class="pt${m.status === "live" ? " pitch" : ""}${m === final ? " final" : ""}">
+        <div class="pt-meta"><span>${esc(m.label)}</span><span>${when}</span></div>${side(m, "home")}${side(m, "away")}</div>`;
+    };
+    const col = (groups, cls, title) => `<div class="pyr-col ${cls}"><h3>${esc(title)}</h3>
+        <div class="pyr-ties">${groups.map((g) => `<div class="pyr-grp">${g.map(tie).join("")}</div>`).join("")}</div></div>`;
+    const html = `<div class="pyr">${cols.map((groups, i) => col(groups, `${i === 0 ? "first" : ""} ${i === cols.length - 1 ? "last" : ""}`,
+        roundOf[groups.flat()[0].id] || "")).join("")}${extra.length ? col([extra], "extra", "Placement") : ""}</div>`;
+    return { html, projected };
+  }
+
   return {
+    bracket, clock,
     api, live, esc, toast, ask, siteNav, index, store, sideName, playersLine, sideColor, minute, icon, scoreText, formatDuration,
     getPin: () => pin,
     setPin: (p) => { pin = p; p ? store.set("hq_pin", p) : store.del("hq_pin"); },

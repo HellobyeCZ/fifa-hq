@@ -4,9 +4,9 @@ Tournament headquarters for 2v2 EA FC couch tournaments. It runs on your laptop;
 
 | Page | Where | What it does |
 |---|---|---|
-| `/hq` | The laptop | Kick off matches, add goals and cards, confirm or correct results, manage teams and the format. Matchday shows the match, the fixtures and the standings side by side. Needs the PIN. |
+| `/hq` | The laptop | Kick off matches, add goals and cards, confirm or correct results, manage teams and the format. Matchday shows the match, the schedule and the standings side by side (with two PS4s: both consoles and the standings). Schedule and Standings also have their own tabs; Standings includes the playoff bracket, filled from the tables as they stand. Needs the PIN. |
 | `/remote` | A phone (optional) | The same controls laid out for a phone. Needs the PIN. |
-| `/screen` | Second screen | Live score, standings or bracket, goal and red-card takeovers, replays. |
+| `/screen` | Second screen | Live score, standings and the playoff bracket as it would be now, goal and red-card takeovers, replays. |
 | `/highlights` | Everyone's phones | Highlights reel, match timelines, goal clips to download, goal of the tournament vote. |
 | `/reel` | A TV or spare screen | Every goal clip back to back on a loop, with the scorer and the score at that moment. New goals play next as they come in. Starts muted; tap Sound off/on and Full screen. |
 | `/` | Anyone | Start page: what's live now and links to every page. |
@@ -133,6 +133,7 @@ Plays hundreds of simulated tournaments (every format, 2 to 20 teams) through to
 .venv/bin/python -m tests.test_schedule
 .venv/bin/python -m tests.test_consoles
 .venv/bin/python -m tests.test_undo
+.venv/bin/python -m tests.test_bracket
 ```
 
 `test_importer` reads the nine spreadsheets from `~/Downloads` and skips if they're not there. Set `FIFA_HQ_DATA=/some/folder` to run the app on a separate data folder for testing.
