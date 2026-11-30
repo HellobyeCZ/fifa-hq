@@ -3,6 +3,12 @@
   const { esc, sideName, sideColor, minute, icon } = HQ;
   const params = new URLSearchParams(location.search);
   const replaysOn = params.get("replays") !== "off";
+  const myConsole = parseInt(params.get("console") || "1", 10);  // /screen?console=2 is the second TV
+  // this screen's console: its live / unconfirmed / next match
+  const mine = () => (st.console_state || []).find((c) => c.console === myConsole) || { live_id: st.live_id, finished_id: st.finished_id, next_id: st.next_id };
+  const two = () => st.tournament.consoles > 1;
+  const onMyConsole = (m) => !two() || (m.console || 1) === myConsole;
+  const hhmm = (ts) => { if (!ts) return ""; const d = new Date(ts * 1000); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
   let st = null, byId = {}, unlocked = false;
   const queue = [];
   let showing = false;
@@ -45,7 +51,8 @@
         </div>`;
       return;
     }
-    const m = byId[st.live_id] || byId[st.finished_id] || byId[st.next_id];
+    const cs = mine();
+    const m = byId[cs.live_id] || byId[cs.finished_id] || byId[cs.next_id];
     if (!m) {
       el.innerHTML = `<div class="board-empty">Waiting for the next round</div>`;
       return;
@@ -91,7 +98,7 @@
   }
 
   function renderTables(stage) {
-    const live = byId[st.live_id];
+    const live = byId[mine().live_id];
     const playing = new Set(live ? [live.home.team?.id, live.away.team?.id] : []);
     const q = qualifyCount();
     const n = stage.groups.length;
@@ -134,12 +141,13 @@
     const pens = withScore && m.pen_home !== null ? `, ${m.pen_home}–${m.pen_away} pens` : withScore && m.decided === "et" ? ", aet" : "";
     return `<li><span class="h">${kit(m.home)}<span class="n">${esc(sideName(m.home))}</span></span>${mid}
       <span class="a"><span class="n">${esc(sideName(m.away))}</span>${kit(m.away)}</span>
-      <span class="meta">${esc(m.label)}${pens}</span></li>`;
+      <span class="meta">${!withScore && m.planned_start ? `${hhmm(m.planned_start)} · ` : ""}${two() ? `PS4 ${m.console || 1} · ` : ""}${esc(m.label)}${pens}</span></li>`;
   }
 
   function renderSide() {
-    const shown = st.live_id || st.finished_id || st.next_id;
-    const up = st.upcoming_ids.map((id) => byId[id]).filter((m) => m && m.id !== shown).slice(0, 4);
+    const cs = mine();
+    const shown = cs.live_id || cs.finished_id || cs.next_id;
+    const up = (st.timetable_ids || st.upcoming_ids).map((id) => byId[id]).filter((m) => m && m.id !== shown && onMyConsole(m)).slice(0, 4);
     $("upnext").innerHTML = up.length ? up.map((m) => fixtureLi(m, false)).join("") : `<li class="empty" style="display:block;border:0">Nothing scheduled yet.</li>`;
     const res = st.recent_ids.map((id) => byId[id]).slice(0, 5);
     $("results").innerHTML = res.length ? res.map((m) => fixtureLi(m, true)).join("") : `<li class="empty" style="display:block;border:0">No results yet.</li>`;
@@ -149,7 +157,8 @@
     const t = st.tournament;
     $("t-name").textContent = t.name;
     document.title = `${t.name}: Big Screen`;
-    $("t-progress").textContent = t.exists ? `Match ${Math.min(t.played + (st.live_id || st.finished_id ? 1 : 0), t.total) || 0} of ${t.total}` : "";
+    const busyNow = (st.console_state || []).filter((c) => c.live_id || c.finished_id).length;
+    $("t-progress").textContent = t.exists ? `${two() ? `PS4 ${myConsole} · ` : ""}Match ${Math.min(t.played + busyNow, t.total) || 0} of ${t.total}` : "";
     renderBoard();
     renderSide();
     if (!st.stages.length) { $("main-panel").innerHTML = ""; return; }
@@ -220,6 +229,7 @@
     if (msg.type === "state") { await refresh(); return; }
     await refresh();
     const m = byId[msg.match_id];
+    if (m && !onMyConsole(m)) return;  // the other TV shows its own match's takeovers
     if (msg.type === "event") onEvent(msg);
     else if (msg.type === "kickoff" && m) enqueue({ kind: "banner", title: "Kick-off", text: `${sideName(m.home)} v ${sideName(m.away)}`, ms: 4500 });
     else if (msg.type === "fulltime" && m) enqueue({ kind: "banner", title: "Full time", text: `${sideName(m.home)} ${m.home_goals}–${m.away_goals} ${sideName(m.away)}` });

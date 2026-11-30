@@ -3,6 +3,7 @@
 Run:  python -m app.main
 Pages: /hq (control, PIN), /screen (big display), /highlights (clips + timeline)
 """
+import asyncio
 import json
 import socket
 import time
@@ -12,17 +13,26 @@ from pathlib import Path
 import qrcode
 import qrcode.image.svg
 import uvicorn
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import archive, config, db, engine, scoring
+from . import archive, config, db, engine, players, scoring, videos
 
 CFG = config.load()
 conn = db.connect(config.DB_PATH)
 
 TEAM_COLORS = archive.TEAM_COLORS
+
+
+def fill_missing_codes() -> None:
+    """Pairs created before club codes existed: guess the code from the club (codes already set are kept)."""
+    for t in conn.execute("SELECT id, club FROM teams WHERE code='' AND club<>''").fetchall():
+        conn.execute("UPDATE teams SET code=? WHERE id=?", (players.guess_code(t["club"]), t["id"]))
+
+
+fill_missing_codes()
 
 
 # ---------------------------------------------------------------- helpers
@@ -94,7 +104,7 @@ def team_info(teams: dict, tid):
     t = teams.get(tid)
     if not t:
         return None
-    return {"id": t["id"], "name": t["name"], "short": t["short"], "color": t["color"], "club": t["club"],
+    return {"id": t["id"], "name": t["name"], "short": t["short"], "color": t["color"], "club": t["club"], "code": t["code"],
             "players": [p for p in (t["player1"], t["player2"]) if p]}
 
 
@@ -121,6 +131,7 @@ def match_json(m, teams, events_by_match, kinds) -> dict:
         "home_goals": m["home_goals"], "away_goals": m["away_goals"],
         "pen_home": m["pen_home"], "pen_away": m["pen_away"], "decided": m["decided"], "note": m["note"],
         "winner": engine.winner_side(m), "started_at": m["started_at"], "ended_at": m["ended_at"],
+        "console": m["console"],
         "events": events_by_match.get(m["id"], []),
     }
 
@@ -147,21 +158,44 @@ def build_state() -> dict:
             entry["groups"] = [{"grp": g, "table": engine.standings(conn, s["id"], g),
                                 "complete": engine.group_complete(conn, s["id"], g)} for g in grps]
         else:
-            rounds = {}
+            rounds, placing = {}, {}
             for m in matches:
                 if m["stage_id"] == s["id"]:
-                    rounds.setdefault(m["round"], []).append(m["id"])
+                    if m["short_label"] in ("3P", "5P"):  # 3rd and 5th place get their own column
+                        placing.setdefault(m["short_label"], []).append(m["id"])
+                    else:
+                        rounds.setdefault(m["round"], []).append(m["id"])
             entry["rounds"] = []
-            for r in sorted(rounds):
+            last = max(rounds) if rounds else 0
+            for back, r in enumerate(sorted(rounds, reverse=True)):  # named back from the final
                 n = len(rounds[r])
-                name = engine.KO_NAMES.get(n, (f"Round of {n * 2}", ""))[0]
-                entry["rounds"].append({"round": r, "name": name, "matches": rounds[r]})
+                name = ("Final", "Semi-final", "Quarter-final")[back] if back < 3 else f"Round of {n * 2}"
+                entry["rounds"].insert(0, {"round": r, "name": name, "matches": rounds[r]})
+            for key, name in (("5P", "5th place"), ("3P", "3rd place")):
+                if key in placing:
+                    entry["rounds"].insert(len(entry["rounds"]) - 1, {"round": last, "name": name, "matches": placing[key]})
         stages.append(entry)
 
     playable = [m for m in matches if m["status"] != "bye"]
+    consoles = int(db.get_setting(conn, "consoles") or 1)
+    plan = {p["id"]: p for p in engine.timetable(conn)}
+    for m in matches:
+        p = plan.get(m["id"])
+        m["planned_start"], m["planned_end"] = (p["start"], p["end"]) if p else (None, None)
+        if p and m["status"] == "scheduled":
+            m["console"] = p["console"]
+    scheduled = sorted((m for m in matches if m["status"] == "scheduled"),
+                       key=lambda m: (m["planned_start"] or 0, m["console"] or 1, m["seq"]))
+    console_state = []
+    for c in range(1, consoles + 1):
+        on = lambda m, c=c: (m["console"] or 1) == c
+        lv = next((m for m in matches if m["status"] == "live" and on(m)), None)
+        fn = next((m for m in matches if m["status"] == "finished" and on(m)), None)
+        nx = next((m for m in scheduled if on(m) and m["home"]["team"] and m["away"]["team"]), None)
+        console_state.append({"console": c, "live_id": lv["id"] if lv else None, "finished_id": fn["id"] if fn else None,
+                              "next_id": nx["id"] if nx else None})
     live = next((m for m in matches if m["status"] == "live"), None)
     finished = next((m for m in matches if m["status"] == "finished"), None)
-    scheduled = [m for m in matches if m["status"] == "scheduled"]
     nxt = next((m for m in scheduled if m["home"]["team"] and m["away"]["team"]), None)
     recent = sorted((m for m in matches if m["status"] == "confirmed"),
                     key=lambda m: m["ended_at"] or 0, reverse=True)[:6]
@@ -172,6 +206,10 @@ def build_state() -> dict:
         "tournament": {
             "name": db.get_setting(conn, "tournament_name"),
             "minutes_per_match": int(db.get_setting(conn, "minutes_per_match") or 15),
+            "minutes_per_playoff": int(db.get_setting(conn, "minutes_per_playoff") or 20),
+            "break_minutes": int(db.get_setting(conn, "break_minutes") or 0),
+            "start_time": db.get_setting(conn, "start_time"),
+            "consoles": consoles,
             "group_draws": db.get_setting(conn, "group_draws") or "extra_time",
             "format": json.loads(fmt) if fmt else None,
             "format_text": engine.describe(json.loads(fmt), len(teams)) if fmt else "",
@@ -184,12 +222,16 @@ def build_state() -> dict:
         "teams": [team_info(teams, tid) | {"player1": t["player1"], "player2": t["player2"]} for tid, t in teams.items()],
         "stages": stages,
         "matches": matches,
+        "console_state": console_state,
         "live_id": live["id"] if live else None,
         "finished_id": finished["id"] if finished else None,
         "next_id": nxt["id"] if nxt else None,
         "upcoming_ids": [m["id"] for m in scheduled][:8],
+        "timetable_ids": [m["id"] for m in scheduled],
         "recent_ids": [m["id"] for m in recent],
         "votes": votes,
+        "video_jobs": {str(k): v for k, v in videos.status().items()},
+        "can_read_videos": videos.supported(),
         "server_time": time.time(),
     }
 
@@ -208,7 +250,20 @@ async def lifespan(_app):
         print(f"    Archive:           http://{ip}:{port}/archive")
         print(f"    Phone control:     http://{ip}:{port}/remote\n")
     print(f"    HQ PIN: {CFG['pin']}   (change it in data/config.json)\n")
+    watcher = asyncio.create_task(watch_videos())
     yield
+    watcher.cancel()
+
+
+async def watch_videos():
+    """Tell the pages when an uploaded recording has been read (or failed)."""
+    seen = {}
+    while True:
+        await asyncio.sleep(2)
+        now = {k: v["state"] for k, v in videos.status().items()}
+        if now != seen:
+            seen = now
+            await changed()
 
 
 app = FastAPI(title="FIFA HQ", lifespan=lifespan)
@@ -298,13 +353,16 @@ def api_qr(url: str = Query(..., max_length=300)):
 @app.get("/api/formats")
 async def api_formats():
     n = conn.execute("SELECT COUNT(*) FROM teams").fetchone()[0]
-    return {"teams": n, "options": engine.options(n, int(db.get_setting(conn, "minutes_per_match") or 15))}
+    g = int(db.get_setting(conn, "minutes_per_match") or 15)
+    return {"teams": n, "options": engine.options(n, g, int(db.get_setting(conn, "minutes_per_playoff") or g),
+                                                  int(db.get_setting(conn, "break_minutes") or 0),
+                                                  int(db.get_setting(conn, "consoles") or 1))}
 
 
 @app.get("/api/live")
-async def api_live():
-    """For the capture agent: the match currently being played (or null)."""
-    m = conn.execute("SELECT * FROM matches WHERE status='live' LIMIT 1").fetchone()
+async def api_live(console: int = Query(1, ge=1, le=2)):
+    """For the capture agent: the match being played on that PS4 (or null)."""
+    m = conn.execute("SELECT * FROM matches WHERE status='live' AND COALESCE(console, 1)=? LIMIT 1", (console,)).fetchone()
     if not m:
         return None
     st = build_state()
@@ -322,6 +380,10 @@ class SettingsIn(BaseModel):
     tournament_name: str | None = Field(default=None, max_length=60)
     minutes_per_match: int | None = Field(default=None, ge=5, le=60)
     group_draws: str | None = Field(default=None, pattern=r"^(extra_time|draw)$")
+    minutes_per_playoff: int | None = Field(default=None, ge=5, le=90)
+    break_minutes: int | None = Field(default=None, ge=0, le=120)
+    start_time: str | None = Field(default=None, pattern=r"^$|^([01]?\d|2[0-3]):[0-5]\d$")
+    consoles: int | None = Field(default=None, ge=1, le=2)
 
 
 @app.put("/api/settings", dependencies=[Depends(require_pin)])
@@ -332,6 +394,12 @@ async def api_settings(body: SettingsIn):
         db.set_setting(conn, "minutes_per_match", body.minutes_per_match)
     if body.group_draws is not None:
         db.set_setting(conn, "group_draws", body.group_draws)
+    for key in ("minutes_per_playoff", "break_minutes", "start_time"):
+        if getattr(body, key) is not None:
+            db.set_setting(conn, key, getattr(body, key))
+    if body.consoles is not None and str(body.consoles) != db.get_setting(conn, "consoles"):
+        db.set_setting(conn, "consoles", body.consoles)
+        engine.assign_consoles(conn)  # spread the matches that haven't started over the PS4s again
     await changed()
     return {"ok": True}
 
@@ -343,6 +411,7 @@ class TeamIn(BaseModel):
     player2: str = Field(default="", max_length=30)
     color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
     club: str | None = Field(default=None, max_length=40)
+    code: str | None = Field(default=None, max_length=5)   # the club's code in the game's score display
 
 
 def short_code(name: str, p1: str = "", p2: str = "", taken: set | None = None) -> str:
@@ -367,9 +436,10 @@ async def api_add_team(body: TeamIn):
     color = body.color or TEAM_COLORS[n % len(TEAM_COLORS)]
     taken = {r["short"] for r in conn.execute("SELECT short FROM teams")}
     short = (body.short or short_code(body.name, body.player1, body.player2, taken)).upper()
-    tid = conn.execute("INSERT INTO teams(name, short, player1, player2, color, club) VALUES (?,?,?,?,?,?)",
-                       (body.name.strip(), short, body.player1.strip(), body.player2.strip(), color,
-                        (body.club or "").strip())).lastrowid
+    club = (body.club or "").strip()
+    code = (body.code or "").strip().upper() or players.guess_code(club)
+    tid = conn.execute("INSERT INTO teams(name, short, player1, player2, color, club, code) VALUES (?,?,?,?,?,?,?)",
+                       (body.name.strip(), short, body.player1.strip(), body.player2.strip(), color, club, code)).lastrowid
     await changed()
     return {"id": tid}
 
@@ -379,10 +449,16 @@ async def api_edit_team(team_id: int, body: TeamIn):
     t = conn.execute("SELECT * FROM teams WHERE id=?", (team_id,)).fetchone()
     if not t:
         raise HTTPException(404, "Team not found")
-    conn.execute("UPDATE teams SET name=?, short=?, player1=?, player2=?, color=?, club=? WHERE id=?",
+    club = body.club.strip() if body.club is not None else t["club"]
+    if body.code is not None and body.code.strip():
+        code = body.code.strip().upper()
+    elif club != t["club"] or not t["code"]:
+        code = players.guess_code(club)
+    else:
+        code = t["code"]
+    conn.execute("UPDATE teams SET name=?, short=?, player1=?, player2=?, color=?, club=?, code=? WHERE id=?",
                  (body.name.strip(), (body.short or t["short"]).upper(), body.player1.strip(),
-                  body.player2.strip(), body.color or t["color"],
-                  body.club.strip() if body.club is not None else t["club"], team_id))
+                  body.player2.strip(), body.color or t["color"], club, code, team_id))
     await changed()
     return {"ok": True}
 
@@ -430,6 +506,17 @@ async def api_reset():
 class StartIn(BaseModel):
     home_club: str = Field(default="", max_length=40)
     away_club: str = Field(default="", max_length=40)
+    console: int | None = Field(default=None, ge=1, le=2)   # default: the console the match is planned on
+
+
+def busy(match_id: int, console: int | None, team_ids) -> str | None:
+    """Why a match can't start now: its console or one of its pairs is still in a live or unconfirmed match."""
+    for o in conn.execute("SELECT * FROM matches WHERE status IN ('live','finished') AND id<>?", (match_id,)):
+        if console is not None and (o["console"] or 1) == console:
+            return f"Finish and confirm the match on PS4 {console} first."
+        if {o["home_id"], o["away_id"]} & set(team_ids):
+            return "One of these pairs is still playing. Finish and confirm that match first."
+    return None
 
 
 @app.post("/api/matches/{match_id}/start", dependencies=[Depends(require_pin)])
@@ -439,9 +526,11 @@ async def api_start(match_id: int, body: StartIn):
         raise HTTPException(409, "This match is not waiting to be played.")
     if not m["home_id"] or not m["away_id"]:
         raise HTTPException(409, "Both teams must be known first.")
-    other = conn.execute("SELECT id FROM matches WHERE status IN ('live','finished') AND id<>?", (match_id,)).fetchone()
-    if other:
-        raise HTTPException(409, "Finish and confirm the current match first.")
+    console = body.console or m["console"] or 1
+    reason = busy(match_id, console, (m["home_id"], m["away_id"]))
+    if reason:
+        raise HTTPException(409, reason)
+    conn.execute("UPDATE matches SET console=? WHERE id=?", (console, match_id))
     # Each pair plays as one club all tournament (set on the Teams tab); a club sent here overrides it for this match.
     club = {r["id"]: r["club"] for r in conn.execute("SELECT id, club FROM teams WHERE id IN (?, ?)",
                                                       (m["home_id"], m["away_id"]))}
@@ -577,9 +666,10 @@ async def api_result(match_id: int, body: ResultIn):
         raise HTTPException(409, "This is a bye.")
     if not m["home_id"] or not m["away_id"]:
         raise HTTPException(409, "Both teams must be known first.")
-    other = conn.execute("SELECT id FROM matches WHERE status IN ('live','finished') AND id<>?", (match_id,)).fetchone()
-    if m["status"] == "scheduled" and other:
-        raise HTTPException(409, "Finish and confirm the current match first.")
+    if m["status"] == "scheduled":
+        reason = busy(match_id, None, (m["home_id"], m["away_id"]))
+        if reason:
+            raise HTTPException(409, reason)
     try:
         decided, pen_h, pen_a = engine.check_result(
             is_knockout(m), db.get_setting(conn, "group_draws"), body.home_goals, body.away_goals,
@@ -660,25 +750,61 @@ async def api_reset_match(match_id: int):
     return {"ok": True}
 
 
+# ---- uploaded match recordings (read by the capture agent instead of the live capture card)
+
+@app.post("/api/matches/{match_id}/video", dependencies=[Depends(require_pin)])
+async def api_upload_video(match_id: int, request: Request):
+    m = get_match(match_id)
+    if not videos.supported():
+        raise HTTPException(400, "Reading videos needs FIFA HQ running on the Mac.")
+    if m["status"] == "bye" or not m["home_id"] or not m["away_id"]:
+        raise HTTPException(409, "Both teams must be known first.")
+    if m["status"] == "live":
+        raise HTTPException(409, "This match is live. Upload its recording after you end it.")
+    if videos.running(match_id):
+        raise HTTPException(409, "A recording of this match is already being read.")
+    if m["status"] == "scheduled":
+        reason = busy(match_id, None, (m["home_id"], m["away_id"]))
+        if reason:
+            raise HTTPException(409, reason)
+    path = videos.new_path(match_id, request.headers.get("X-Filename", ""))
+    size = 0
+    with open(path, "wb") as f:
+        async for chunk in request.stream():
+            f.write(chunk)
+            size += len(chunk)
+    if size < 1024:
+        path.unlink(missing_ok=True)
+        raise HTTPException(400, "That file is empty.")
+    if m["status"] == "scheduled":  # played without the capture card: goals from the recording, then confirm
+        now = time.time()
+        conn.execute("UPDATE matches SET status='finished', started_at=?, ended_at=?, home_goals=0, away_goals=0, "
+                     "home_club=(SELECT club FROM teams WHERE id=home_id), away_club=(SELECT club FROM teams WHERE id=away_id) "
+                     "WHERE id=?", (now, now, match_id))
+    videos.start(match_id, path, int(CFG["port"]))
+    await changed()
+    return {"ok": True, "file": path.name}
+
+
 # ---- capture agent hooks (used by the capture phase; handy for testing too)
 
-def live_match():
-    m = conn.execute("SELECT * FROM matches WHERE status='live' LIMIT 1").fetchone()
+def live_match(console: int = 1):
+    m = conn.execute("SELECT * FROM matches WHERE status='live' AND COALESCE(console, 1)=? LIMIT 1", (console,)).fetchone()
     if not m:
         raise HTTPException(409, "No live match.")
     return m
 
 
 @app.post("/api/live/score", dependencies=[Depends(require_pin)])
-async def api_live_score(body: ScoreIn):
-    set_score(live_match(), body)
+async def api_live_score(body: ScoreIn, console: int = Query(1, ge=1, le=2)):
+    set_score(live_match(console), body)
     await changed()
     return {"ok": True}
 
 
 @app.post("/api/live/events", dependencies=[Depends(require_pin)])
-async def api_live_event(body: EventIn):
-    return await add_event(live_match(), body)
+async def api_live_event(body: EventIn, console: int = Query(1, ge=1, le=2)):
+    return await add_event(live_match(console), body)
 
 
 class ClipIn(BaseModel):

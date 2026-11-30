@@ -37,3 +37,27 @@ CLUB_ALIASES = {
 def canonical_club(name: str) -> str:
     n = " ".join((name or "").split())
     return CLUB_ALIASES.get(n.lower(), n)
+
+
+# The 3-letter code EA FC shows for a club in the score display. Used to pre-fill a pair's code; editable on /hq.
+CLUB_CODES = {
+    "manchester city": "MCI", "man city": "MCI", "arsenal": "ARS", "liverpool": "LIV", "chelsea": "CHE",
+    "manchester united": "MUN", "man united": "MUN", "tottenham": "TOT", "tottenham hotspur": "TOT",
+    "newcastle": "NEW", "newcastle united": "NEW", "aston villa": "AVL", "wolves": "WOL", "brighton": "BHA",
+    "everton": "EVE", "west ham": "WHU", "barcelona": "BAR", "fc barcelona": "BAR", "real madrid": "RMA",
+    "atletico madrid": "ATM", "atlético madrid": "ATM", "sevilla": "SEV", "espanyol": "ESP", "milan": "MIL",
+    "ac milan": "MIL", "inter": "INT", "juventus": "JUV", "napoli": "NAP", "fiorentina": "FIO", "torino": "TOR",
+    "roma": "ROM", "lazio": "LAZ", "bayern": "FCB", "bayern munich": "FCB", "dortmund": "BVB",
+    "borussia dortmund": "BVB", "wolfsburg": "WOB", "leverkusen": "B04", "psg": "PSG", "paris saint-germain": "PSG",
+    "lille": "LIL", "monaco": "MON", "marseille": "OM", "lyon": "OL", "nice": "NIC", "ogc nice": "NIC",
+    "psv": "PSV", "ajax": "AJA", "feyenoord": "FEY", "fc porto": "POR", "porto": "POR", "benfica": "BEN",
+    "sporting": "SCP", "galatasaray": "GAL", "fenerbahçe": "FEN", "sparta prague": "SPA",
+}
+
+
+def guess_code(club: str) -> str:
+    """Best guess at a club's code in the score display; the first three letters if it isn't known."""
+    c = canonical_club(club)
+    if not c:
+        return ""
+    return CLUB_CODES.get(c.lower()) or "".join(ch for ch in c.upper() if ch.isalnum())[:3]

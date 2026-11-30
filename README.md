@@ -32,8 +32,8 @@ The first time, macOS or Windows asks whether Python may accept incoming connect
 ## Running a tournament
 
 1. On the laptop, open `http://localhost:8000/hq` (printed in the terminal) and enter the PIN.
-2. **Teams tab:** add each pair and the EA FC club they play as. The team name is optional; it defaults to "Kuba & Petr". The club stays the same all tournament (edit it on the Teams tab if a pair switches).
-3. Pick a format. The recommended one is chosen by the number of teams, and each option shows how many matches it has and roughly how long it takes (change the minutes per match under Settings). Tap **Create fixtures**.
+2. **Teams and format tab:** first set the night under **Settings**: start time, group-match and playoff-match length, the break before the playoffs, and 1 or 2 PS4s. Then add each pair and the EA FC club they play as (the club's code on the score display, like MCI, is filled in for you; correct it if the game shows something else). The team name is optional; it defaults to "Kuba & Petr". The club stays the same all tournament (edit it on the Teams tab if a pair switches).
+3. Pick a format (with 6 pairs the Andel classic is recommended: 2 groups of 3, group winners straight to the semis, plus 3rd- and 5th-place matches). The recommended one is chosen by the number of teams, and each option shows how many matches it has and roughly how long it takes (change the minutes per match under Settings). Tap **Create fixtures**.
 4. On the second screen, open `/screen`, click **Start display** once (lets replays play with sound) and go full screen (F11, or Ctrl+Cmd+F on a Mac).
 5. **Share tab:** QR codes for the other pages, so people can scan instead of typing.
 
@@ -70,6 +70,10 @@ The nine Andel tournaments from June 2023 to April 2026 were imported from their
 
 Each file is checked against what the spreadsheet itself calculated (tables, the +/- extra-time corrections, bracket winners, the final) and isn't saved if anything disagrees. Player names are merged in `app/players.py` (Jakub 2 = Jakub2, Marco1 = Marco, Martin2 = Martin). Restart the app after an import.
 
+## Two PS4s
+
+Under Settings pick **2 PS4s, two screens** before creating the fixtures. Every match then gets a console and a planned time (Matchday → Schedule), so pairs know "PS4 2 at 18:30"; a pair never plays on both at once and the final is played last, alone. Matchday shows a panel per PS4. Open `/screen?console=1` on the first TV and `/screen?console=2` on the second (both are on the Share tab). The capture agent watches PS4 1; PS4 2 is entered by hand.
+
 ## Capture agent (Mac)
 
 Reads the score straight from the PS4 picture, logs each goal on the live match (as an "auto" goal, provisional until you confirm the result on `/hq`) and attaches a 23-second clip of it: 15 seconds before the goal to 8 after. The clip plays as a replay on `/screen` and appears on `/highlights`.
@@ -78,7 +82,9 @@ Setup: PS4 (HDCP off) → AVerMedia GC311G2 → HDMI out to the TV, USB to the M
 
 1. Start FIFA HQ as usual (`bash start-mac.command`).
 2. In a second Terminal window: `bash start-capture.command`. The first time, macOS asks to allow camera and microphone access for Terminal: allow it.
-3. Kick off on `/hq` as usual. The agent only logs goals while a match is live. If someone already tapped the goal, it doesn't add a second one, it just attaches the clip.
+3. Just play: when the match starts on screen, the agent recognises the two clubs by their codes (MCI, MIL…) and kicks off that fixture on `/hq` by itself (you can also kick off by hand). It also works out which pair is at home in the game, so goals go to the right pair. If someone already tapped the goal, it doesn't add a second one, it just attaches the clip.
+
+**No capture card?** Record the match any way you like and upload it on `/hq` (Upload the match video, on the match). The same agent reads it: a match not yet played gets its goals and clips, ready to confirm; a confirmed match keeps its score and gets a clip on each goal.
 
 How it reads the score: the Mac's built-in text recognition (the Live Text engine) reads the clock and the two scores from the top-left corner twice a second. It works with any league's score display. A new score counts only when it goes up by exactly one and holds for 3 seconds. The goal moment is when the display disappeared for the celebration.
 

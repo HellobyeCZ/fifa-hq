@@ -11,8 +11,8 @@ class HQError(Exception):
 
 
 class HQClient:
-    def __init__(self, base_url: str, pin: str, timeout: float = 5.0):
-        self.base, self.pin, self.timeout = base_url.rstrip("/"), pin, timeout
+    def __init__(self, base_url: str, pin: str, timeout: float = 5.0, console: int = 1):
+        self.base, self.pin, self.timeout, self.console = base_url.rstrip("/"), pin, timeout, console
 
     def _call(self, method: str, path: str, body=None):
         data = json.dumps(body).encode() if body is not None else None
@@ -30,11 +30,24 @@ class HQClient:
             raise HQError(e.code, str(detail)) from None
 
     def live(self) -> dict | None:
-        return self._call("GET", "/api/live")
+        return self._call("GET", f"/api/live?console={self.console}")
+
+    def state(self) -> dict:
+        return self._call("GET", "/api/state")
+
+    def start(self, match_id: int, console: int) -> None:
+        self._call("POST", f"/api/matches/{match_id}/start", {"console": console})
+
+    def match(self, match_id: int) -> dict | None:
+        return next((m for m in self.state()["matches"] if m["id"] == match_id), None)
+
+    def add_goal_to(self, match_id: int, side: str, minute: int | None) -> int:
+        body = {"type": "goal", "side": side, "minute": minute, "source": "auto"}
+        return self._call("POST", f"/api/matches/{match_id}/events", body)["id"]
 
     def add_goal(self, side: str, minute: int | None) -> int:
         body = {"type": "goal", "side": side, "minute": minute, "source": "auto"}
-        return self._call("POST", "/api/live/events", body)["id"]
+        return self._call("POST", f"/api/live/events?console={self.console}", body)["id"]
 
     def attach_clip(self, event_id: int, file: str) -> None:
         self._call("POST", f"/api/events/{event_id}/clip", {"file": file})

@@ -17,17 +17,58 @@ from .client import HQClient, HQError
 from .scorebug import parse
 from .tracker import Goal, ScoreTracker
 
+KICKOFF_WITHIN = 120   # a display whose clock is under 2:00 means a match has just started
+KICKOFF_READS = 3      # readings with the same two codes before kicking off on /hq
 
-def decide(live_match: dict | None, goal: Goal) -> tuple[str, int | None | str]:
+
+def same_code(a: str | None, b: str | None) -> bool:
+    """Codes match, also when one was read short ("RM" for "RMA")."""
+    if not a or not b or min(len(a), len(b)) < 2:
+        return False
+    a, b = a.upper(), b.upper()
+    return a == b or a.startswith(b) or b.startswith(a)
+
+
+def team_code(side: dict) -> str | None:
+    t = side.get("team") if side else None
+    return t.get("code") if t else None
+
+
+def orientation(live_match: dict, top_code: str | None, bottom_code: str | None) -> str | None:
+    """"same" when the game's home side (top of the display) is the fixture's home pair, "swapped" when it's the
+    away pair, None when the codes don't say."""
+    h, a = team_code(live_match["home"]), team_code(live_match["away"])
+    if same_code(top_code, h) and same_code(bottom_code, a):
+        return "same"
+    if same_code(top_code, a) and same_code(bottom_code, h):
+        return "swapped"
+    return None
+
+
+def find_fixture(matches: list[dict], code1: str, code2: str, console: int = 1) -> dict | None:
+    """The waiting fixture between the clubs with these two codes; this console's first, then the earliest."""
+    found = [m for m in matches if m["status"] == "scheduled" and m["home"].get("team") and m["away"].get("team")
+             and orientation(m, code1, code2)]
+    found.sort(key=lambda m: ((m.get("console") or 1) != console, m.get("planned_start") or float("inf"), m["id"]))
+    return found[0] if found else None
+
+
+def flip(g: Goal) -> Goal:
+    """A goal read in the game's orientation, turned into the fixture's."""
+    return Goal("away" if g.side == "home" else "home", g.away, g.home, g.goal_time, g.minute, g.detected_at)
+
+
+def decide(live_match: dict | None, goal: Goal, oldest: bool = False) -> tuple[str, int | None | str]:
     """("add", None): post the goal. ("attach", event_id): the goal is already there (tapped by hand), only add
-    the clip. ("skip", reason): nothing to do."""
+    the clip. ("skip", reason): nothing to do. `oldest`: for a recording processed after the match, fill the
+    goals in the order they were scored instead of the one just tapped."""
     if not live_match:
         return "skip", "no live match"
     target = goal.home if goal.side == "home" else goal.away
     if live_match[f"{goal.side}_goals"] >= target:
         free = [e for e in live_match["events"] if e["type"] == "goal" and e["side"] == goal.side and not e.get("clip")]
         if free:
-            return "attach", max(e["id"] for e in free)
+            return "attach", (min if oldest else max)(e["id"] for e in free)
         return "skip", "goal already has a clip"
     return "add", None
 
@@ -45,24 +86,31 @@ class Agent:
     def __init__(self, client: HQClient, cfg: dict, seg_dir: Path, clips_dir: Path, log=print):
         self.client, self.cfg, self.seg_dir, self.clips_dir, self.log = client, cfg, seg_dir, clips_dir, log
         self.tracker = ScoreTracker(hold_seconds=cfg["hold_seconds"])
-        self.live, self.match_id, self.last_poll = None, None, 0.0
+        self.live, self.match_id, self.last_poll = None, None, float("-inf")
+        self.poll_every = 2.0
+        self.console = cfg.get("console", 1)
+        self.swap = None          # True when the game's home side is the fixture's away pair
+        self.kick = (None, 0)     # (codes on screen, readings) while waiting for a match to start
+        self.no_fixture = set()
+        self.fixed = cfg.get("match_id")   # an uploaded recording of one match: no kick-off, starts at 0-0
         self.jobs: list[ClipJob] = []
         self.clip_count = 0
 
     def poll(self, force=False):
-        if not force and time.monotonic() - self.last_poll < 2:
+        if not force and time.monotonic() - self.last_poll < self.poll_every:
             return
         self.last_poll = time.monotonic()
         try:
-            self.live = self.client.live()
+            self.live = self.client.match(self.fixed) if self.fixed else self.client.live()
         except (HQError, OSError) as e:
             self.log(f"can't reach FIFA HQ: {e}")
             return
         mid = self.live["id"] if self.live else None
         if mid != self.match_id:
             self.match_id = mid
+            self.swap = None  # learnt from the codes on screen
             if self.live:
-                self.tracker.reset(self.live["home_goals"], self.live["away_goals"])
+                self.tracker.reset(*self._baseline())
                 h, a = self.live["home"]["team"]["name"], self.live["away"]["team"]["name"]
                 self.log(f"live match: {h} v {a} ({self.live['home_goals']}-{self.live['away_goals']})")
             else:
@@ -70,20 +118,65 @@ class Agent:
 
     def on_reading(self, t: float, reading) -> None:
         self.poll()
+        if self.live is None and not self.fixed:
+            self._maybe_kick_off(reading)
+        elif self.swap is None and reading.home_code and reading.away_code:
+            o = orientation(self.live, reading.home_code, reading.away_code)
+            if o:
+                self.swap = o == "swapped"
+                if self.swap:  # count from the server's score, turned the way the game shows it
+                    self.tracker.reset(*self._baseline())
+                    self.log(f"{reading.home_code} are at home in the game, so goals are turned round for /hq")
         goal = self.tracker.feed(t, reading)
         if goal:
-            self.on_goal(goal)
+            self.on_goal(flip(goal) if self.swap else goal)
         self.run_jobs(t)
+
+    def _baseline(self) -> tuple[int, int]:
+        """The score to count from, in the game's orientation: 0-0 for a recording, else the server's score."""
+        if self.fixed:
+            return 0, 0
+        h, a = self.live["home_goals"], self.live["away_goals"]
+        return (a, h) if self.swap else (h, a)
+
+    def _maybe_kick_off(self, r) -> None:
+        """A match just started on screen: kick off its fixture on /hq, so live tracking starts by itself."""
+        if not (r.visible and r.clock_seconds is not None and r.clock_seconds < KICKOFF_WITHIN
+                and r.home_code and r.away_code):
+            return
+        codes = (r.home_code, r.away_code)
+        self.kick = (codes, self.kick[1] + 1) if self.kick[0] == codes else (codes, 1)
+        if self.kick[1] < KICKOFF_READS or codes in self.no_fixture:
+            return
+        try:
+            m = find_fixture(self.client.state()["matches"], *codes, console=self.console)
+            if not m:
+                self.no_fixture.add(codes)
+                self.log(f"{codes[0]} v {codes[1]} started, but no waiting fixture has those clubs (check the codes on the Teams tab)")
+                return
+            self.client.start(m["id"], self.console)
+            self.log(f"kick-off seen: started {m['home']['team']['name']} v {m['away']['team']['name']} on PS4 {self.console}")
+        except (HQError, OSError) as e:
+            self.no_fixture.add(codes)
+            self.log(f"couldn't kick off {codes[0]} v {codes[1]}: {e}")
+            return
+        self.kick = (None, 0)
+        self.poll(force=True)
 
     def on_goal(self, goal: Goal) -> None:
         self.poll(force=True)
-        action, arg = decide(self.live, goal)
+        action, arg = decide(self.live, goal, oldest=bool(self.fixed))
         where = f"{fmt(goal.goal_time)} (seen {fmt(goal.detected_at)})"
         if action == "skip":
             self.log(f"score {goal.home}-{goal.away} at {where}: {arg}")
             return
         try:
-            event_id = self.client.add_goal(goal.side, goal.minute) if action == "add" else arg
+            if action != "add":
+                event_id = arg
+            elif self.fixed:
+                event_id = self.client.add_goal_to(self.fixed, goal.side, goal.minute)
+            else:
+                event_id = self.client.add_goal(goal.side, goal.minute)
         except (HQError, OSError) as e:
             self.log(f"couldn't log the goal {goal.home}-{goal.away}: {e}")
             return
@@ -145,6 +238,8 @@ def main(argv=None) -> int:
     p.add_argument("--server", help="FIFA HQ address (default http://localhost:<port>)")
     p.add_argument("--list-devices", action="store_true", help="list capture devices and exit")
     p.add_argument("--keep-segments", action="store_true", help="don't delete the buffer when stopping")
+    p.add_argument("--match", type=int, help="with --file: a recording of this match (goals and clips go to it)")
+    p.add_argument("--console", type=int, default=1, help="the PS4 the capture card is connected to (default 1)")
     args = p.parse_args(argv)
     if shutil.which("ffmpeg") is None:
         raise SystemExit("ffmpeg is needed: brew install ffmpeg")
@@ -154,11 +249,16 @@ def main(argv=None) -> int:
     from . import vision  # macOS only
 
     cfg = config.load()
+    cfg["console"] = args.console
+    if args.match:
+        if not args.file:
+            raise SystemExit("--match needs --file (a recording of that match)")
+        cfg["match_id"] = args.match
     source = recorder.Source("file", args.file) if args.file else \
         recorder.Source("device", resolve_device(args.device or cfg["device"]))
     seg_dir = Path(cfg["segments_dir"]) / time.strftime("%Y%m%d-%H%M%S")
     seg_dir.mkdir(parents=True, exist_ok=True)
-    client = HQClient(args.server or cfg["server"], cfg["pin"])
+    client = HQClient(args.server or cfg["server"], cfg["pin"], console=args.console)
     agent = Agent(client, cfg, seg_dir, Path(cfg["clips_dir"]))
     w, h, fps = cfg["read_width"], cfg["read_height"], cfg["read_fps"]
     size = w * h * 4

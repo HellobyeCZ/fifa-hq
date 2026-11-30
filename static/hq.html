@@ -7,7 +7,7 @@
 <title>HQ</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/static/css/base.css?v=2">
-<link rel="stylesheet" href="/static/css/hq.css?v=3">
+<link rel="stylesheet" href="/static/css/hq.css?v=4">
 <style>
   /* Laptop layout: tabs in the header, the matchday view in three columns that scroll on their own. */
   :root { --top: 64px; }
@@ -26,6 +26,7 @@
   main { padding: 1.2rem 1.4rem 2rem; display: grid; gap: 1.6rem; align-content: start; }
   main.matchday { height: calc(100vh - var(--top)); padding: 0; gap: 0;
     grid-template-columns: minmax(400px, 1.15fr) minmax(360px, 1fr) minmax(320px, 0.9fr); }
+  main.matchday.two { grid-template-columns: minmax(340px, 1fr) minmax(340px, 1fr) minmax(320px, 1fr) minmax(290px, 0.85fr); }
   main.matchday > .col { overflow-y: auto; padding: 1.2rem 1.4rem 2rem; display: grid; gap: 1.4rem; align-content: start; }
   main.matchday > .col + .col { border-left: 1px solid var(--line); }
   .col-title { font-size: 1.05rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--moss); font-family: var(--body); font-weight: 600; margin: 0; }
@@ -61,6 +62,10 @@
   main.view-share { max-width: 1280px; margin: 0 auto; }
   main.view-share .shares { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 0 2rem; }
 
+  @media (max-width: 1500px) {
+    main.matchday.two { grid-template-columns: minmax(340px, 1fr) minmax(340px, 1fr) minmax(320px, 1fr); }
+    main.matchday.two > .col.standings { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--line); }
+  }
   @media (max-width: 1180px) {
     main.matchday { grid-template-columns: minmax(380px, 1fr) minmax(340px, 1fr); }
     main.matchday > .col.standings { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--line); }
@@ -102,9 +107,10 @@
         <label><input type="radio" name="type" value="yellow"><span class="ico ico-yellow"></span>Yellow</label>
         <label><input type="radio" name="type" value="red"><span class="ico ico-red"></span>Red</label>
       </div>
-      <label class="field">Player (optional)
-        <input name="player" list="players" autocomplete="off" maxlength="40" placeholder="e.g. Bellingham">
-      </label>
+      <div class="field"><span>Who (optional)</span>
+        <div class="sg-opts" id="sheet-players"></div>
+        <input name="player" list="players" autocomplete="off" maxlength="40" placeholder="Or type a name" aria-label="Player">
+      </div>
       <label class="field">Minute (optional)
         <input name="minute" type="number" inputmode="numeric" min="0" max="130">
       </label>
@@ -126,6 +132,6 @@
   </div>
 
   <script src="/static/js/common.js?v=2"></script>
-  <script src="/static/js/hq.js?v=5"></script>
+  <script src="/static/js/hq.js?v=10"></script>
 </body>
 </html>

@@ -95,7 +95,73 @@ def test_et_decided_play_out():
                 assert {r["team_id"]: r["pts"] for r in table} == expect
 
 
+def _teams(conn, n):
+    for i in range(n):
+        conn.execute("INSERT INTO teams(name, short) VALUES (?, ?)", (f"Team {i + 1}", f"T{i + 1:02d}"))
+
+
+def _by_label(conn):
+    return {m["short_label"]: m for m in conn.execute("SELECT * FROM matches")}
+
+
+def test_andel_format():
+    """2 groups, top 3 go through: group winners straight to the semis, 2nd v 3rd quarter-finals, 3rd and 5th place."""
+    fmt = {"type": "groups_knockout", "groups": 2, "advance": 3, "third_place": True, "fifth_place": True}
+    assert engine.match_count(fmt, 6) == 6 + 2 + 2 + 1 + 1 + 1
+    rng = random.Random(3)
+    for trial in range(20):
+        conn = db.connect(":memory:")
+        _teams(conn, 6)
+        engine.generate(conn, fmt, rng=rng)
+        assert conn.execute("SELECT COUNT(*) FROM matches").fetchone()[0] == 13
+        play_out(conn, rng)
+        m = _by_label(conn)
+        sid = conn.execute("SELECT id FROM stages WHERE kind='groups'").fetchone()["id"]
+        table = {g: engine.standings(conn, sid, g) for g in "AB"}
+        pos = lambda g, p: table[g][p - 1]["team_id"]
+        assert {m["SF1"]["home_id"], m["SF2"]["home_id"]} == {pos("A", 1), pos("B", 1)}  # winners skip the QFs
+        assert {m["QF1"]["home_id"], m["QF1"]["away_id"]} == {pos("B", 2), pos("A", 3)}
+        assert {m["QF2"]["home_id"], m["QF2"]["away_id"]} == {pos("A", 2), pos("B", 3)}
+        loser = lambda x: x["away_id"] if engine.winner_side(x) == "home" else x["home_id"]
+        assert {m["3P"]["home_id"], m["3P"]["away_id"]} == {loser(m["SF1"]), loser(m["SF2"])}
+        assert {m["5P"]["home_id"], m["5P"]["away_id"]} == {loser(m["QF1"]), loser(m["QF2"])}
+        champ = engine.champion_id(conn)
+        assert champ == engine.winner_id(conn, m["F"]["id"])
+        seqs = {k: v["seq"] for k, v in m.items()}
+        assert seqs["F"] == max(seqs.values())  # the final is the last match of the night
+        assert seqs["5P"] < seqs["3P"] < seqs["F"]
+
+
+def test_third_place_on_other_brackets():
+    rng = random.Random(5)
+    for fmt, n, extra in (({"type": "league_playoff", "legs": 1, "playoff": 4, "third_place": True}, 5, 1),
+                          ({"type": "knockout", "third_place": True}, 8, 1),
+                          ({"type": "groups_knockout", "groups": 2, "advance": 2, "third_place": True}, 8, 1)):
+        base = {k: v for k, v in fmt.items() if k != "third_place"}
+        assert engine.match_count(fmt, n) == engine.match_count(base, n) + extra
+        conn = db.connect(":memory:")
+        _teams(conn, n)
+        engine.generate(conn, fmt, rng=rng)
+        play_out(conn, rng)
+        m = _by_label(conn)
+        assert "3P" in m and engine.champion_id(conn) == engine.winner_id(conn, m["F"]["id"])
+
+
+def test_placing_matches_need_the_right_rounds():
+    for fmt, n in (({"type": "league_playoff", "legs": 1, "playoff": 2, "third_place": True}, 4),
+                   ({"type": "knockout", "fifth_place": True}, 8)):
+        try:
+            engine.validate(fmt, n)
+            raise AssertionError(f"expected an error for {fmt}")
+        except engine.TournamentError:
+            pass
+    engine.validate({"type": "knockout", "fifth_place": True}, 6)  # 6 teams: two quarter-finals, two byes
+
+
 def main():
+    test_andel_format()
+    test_third_place_on_other_brackets()
+    test_placing_matches_need_the_right_rounds()
     test_et_points()
     test_et_decided_play_out()
     rng = random.Random(7)

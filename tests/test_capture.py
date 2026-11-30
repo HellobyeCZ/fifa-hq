@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 from capture import recorder
-from capture.agent import decide
+from capture.agent import Agent, decide, find_fixture, orientation
 from capture.client import HQClient, HQError
 from capture.scorebug import Reading, parse
 from capture.tracker import ScoreTracker
@@ -119,7 +119,7 @@ def test_tracker_fallback_goal_time_without_gap():
     tr.reset(0, 0)
     seq = steady(0, 20, 600, 0, 0) + steady(20, 30, 720, 1, 0)
     (g,) = feed_all(tr, seq)
-    assert g.side == "home" and g.goal_time == 10  # first seen at 20, minus 10 s
+    assert g.side == "home" and g.goal_time == 16  # first seen at 20, minus 4 s
 
 
 def test_tracker_reset():
@@ -206,14 +206,14 @@ class _Fake(BaseHTTPRequestHandler):
 
     def do_GET(self):
         _Fake.calls.append(("GET", self.path, self.headers.get("X-PIN"), None))
-        self._send(200, None if self.path != "/api/live" else {"id": 3})
+        self._send(200, {"id": 3} if self.path.startswith("/api/live") else None)
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         _Fake.calls.append(("POST", self.path, self.headers.get("X-PIN"), body))
         if self.path.endswith("/clip") and body["file"] == "missing.mp4":
             return self._send(400, {"detail": "Clip file not found in data/clips"})
-        self._send(200, {"id": 42} if self.path == "/api/live/events" else {"ok": True})
+        self._send(200, {"id": 42} if self.path.startswith("/api/live/events") else {"ok": True})
 
 
 def test_client():
@@ -224,7 +224,7 @@ def test_client():
         assert c.live() == {"id": 3}
         assert c.add_goal("away", 23) == 42
         c.attach_clip(42, "m3_0-1_1.mp4")
-        assert _Fake.calls[1] == ("POST", "/api/live/events", "1234",
+        assert _Fake.calls[1] == ("POST", "/api/live/events?console=1", "1234",
                                   {"type": "goal", "side": "away", "minute": 23, "source": "auto"})
         assert _Fake.calls[2][1] == "/api/events/42/clip"
         try:
@@ -255,7 +255,191 @@ def test_tracker_follows_a_clock_that_really_jumps():
     assert g.minute == 51, g.minute
 
 
-TESTS = [test_tracker_ignores_clock_misreads, test_tracker_follows_a_clock_that_really_jumps, test_parse_real_frames, test_parse_ignores_left_side_digits, test_tracker_goal_after_hidden_stretch,
+# Friendly display (the one the tournaments use): clock, team codes and stacked scores.
+FRIENDLY = {
+    300: [[0.26, 0.06, 0.2, 0.11, "FRENDLY"], [0.26, 0.26, 0.16, 0.13, "18:00"], [0.6, 0.27, 0.12, 0.12, "MCI"],
+          [0.6, 0.48, 0.11, 0.12, "MIL"], [0.78, 0.47, 0.04, 0.12, "1"]],
+    700: [[0.26, 0.06, 0.2, 0.1, "FRENDLY"], [0.26, 0.27, 0.16, 0.12, "53:37"], [0.6, 0.27, 0.12, 0.12, "MCI"],
+          [0.61, 0.48, 0.1, 0.11, "MIL"], [0.78, 0.27, 0.04, 0.12, "1"], [0.78, 0.47, 0.04, 0.12, "2"]],
+}
+
+
+def test_parse_team_codes():
+    r = parse(FRIENDLY[700])
+    assert (r.home, r.away, r.home_code, r.away_code) == (1, 2, "MCI", "MIL")
+    r = parse(FRIENDLY[300])
+    assert (r.home, r.away, r.home_code, r.away_code) == (None, 1, "MCI", "MIL")
+    r = parse(FIXTURES[125])  # LaLiga display: "RMA" read as "RM"
+    assert (r.home_code, r.away_code) == ("BAR", "RM")
+    assert parse(FIXTURES[808]).home_code is None  # ads and stats are not codes
+
+
+def test_tracker_completes_a_missing_zero():
+    """A lone 0 is often not read: at 0-0 a reading of only the away 1 still means 0-1."""
+    tr = ScoreTracker()
+    tr.reset(0, 0)
+    seq = steady(0, 20, 600, None, None) + hidden(20, 35) + steady(35, 45, 700, None, 1)
+    goals = feed_all(tr, seq)
+    assert [(g.side, g.home, g.away, g.goal_time) for g in goals] == [("away", 0, 1, 20)]
+    seq = steady(50, 60, 800, 0, None) + hidden(60, 75) + steady(75, 85, 900, None, 2)
+    assert [(g.home, g.away) for g in feed_all(tr, seq)] == [(0, 2)]
+
+
+def team(tid, name, code):
+    return {"team": {"id": tid, "name": name, "code": code}}
+
+
+def test_orientation():
+    live = {"home": team(1, "City", "MCI"), "away": team(2, "Milan", "MIL")}
+    assert orientation(live, "MCI", "MIL") == "same"
+    assert orientation(live, "MIL", "MCI") == "swapped"
+    assert orientation(live, "MI", "MCI") == "swapped"   # a code read short still counts
+    assert orientation(live, "BAR", "RMA") is None
+    assert orientation(live, None, "MIL") is None
+
+
+def test_find_fixture():
+    ms = [{"id": 1, "status": "confirmed", "console": 1, "planned_start": 1, **{"home": team(1, "City", "MCI"), "away": team(2, "Milan", "MIL")}},
+          {"id": 2, "status": "scheduled", "console": 2, "planned_start": 5, "home": team(1, "City", "MCI"), "away": team(2, "Milan", "MIL")},
+          {"id": 3, "status": "scheduled", "console": 1, "planned_start": 9, "home": team(2, "Milan", "MIL"), "away": team(1, "City", "MCI")},
+          {"id": 4, "status": "scheduled", "console": 1, "planned_start": 2, "home": team(3, "Lille", "LIL"), "away": team(1, "City", "MCI")},
+          {"id": 5, "status": "scheduled", "console": 1, "planned_start": 1, "home": {"team": None}, "away": team(1, "City", "MCI")}]
+    assert find_fixture(ms, "MCI", "MIL", console=1)["id"] == 3   # waiting, these two clubs, on this PS4 first
+    assert find_fixture(ms, "MIL", "MCI", console=2)["id"] == 2
+    assert find_fixture(ms, "LIL", "MCI", console=1)["id"] == 4
+    assert find_fixture(ms, "BAR", "RMA", console=1) is None
+
+
+class FakeHQ:
+    def __init__(self, matches):
+        self.matches, self.started, self.goals, self.clips = matches, [], [], []
+        self.live_match = None
+
+    def live(self):
+        return self.live_match
+
+    def state(self):
+        return {"matches": self.matches}
+
+    def start(self, match_id, console):
+        self.started.append((match_id, console))
+        m = next(x for x in self.matches if x["id"] == match_id)
+        self.live_match = {**m, "status": "live", "home_goals": 0, "away_goals": 0, "events": []}
+
+    def add_goal(self, side, minute):
+        self.goals.append((side, minute))
+        self.live_match[f"{side}_goals"] += 1
+        return len(self.goals)
+
+    def attach_clip(self, event_id, file):
+        self.clips.append((event_id, file))
+
+
+def code_reading(clock, home_code, away_code, home=None, away=None):
+    m, s = clock.split(":")
+    return Reading(clock, int(m) * 60 + int(s), home, away, home_code, away_code)
+
+
+def test_agent_kicks_off_and_handles_swapped_sides():
+    """Milan are at home in the game, but the fixture has City at home: goals must go to the right pair."""
+    hq = FakeHQ([{"id": 7, "status": "scheduled", "console": 1, "planned_start": 1,
+                  "home": team(1, "City", "MCI"), "away": team(2, "Milan", "MIL")}])
+    cfg = {"hold_seconds": 3, "before": 15, "after": 8, "segment_seconds": 2, "buffer_minutes": 5, "console": 1}
+    agent = Agent(hq, cfg, Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp()), log=lambda *a: None)
+    agent.poll_every = 0
+    t = 0.0
+    for i in range(8):  # the display appears at kick-off: 00:0x, MIL on top
+        agent.on_reading(t, code_reading(f"00:0{i}", "MIL", "MCI", 0, 0)); t += 0.5
+    assert hq.started == [(7, 1)]
+    for i in range(20):
+        agent.on_reading(t, code_reading(f"10:{i:02d}", "MIL", "MCI", 0, 0)); t += 0.5
+    for _ in range(20):
+        agent.on_reading(t, Reading(None, None, None, None)); t += 0.5
+    for i in range(10):  # the game's home side (Milan) scores
+        agent.on_reading(t, code_reading(f"12:{i:02d}", "MIL", "MCI", 1, 0)); t += 0.5
+    assert hq.goals == [("away", 11)], hq.goals  # Milan are the fixture's away pair
+
+
+def test_decide_oldest_first_for_uploads():
+    """A recording processed after the match fills the goals in the order they were scored."""
+    g = type("G", (), {"side": "home", "home": 1, "away": 0})
+    m = live(2, 0, [(4, "goal", "home", None), (9, "goal", "home", None)])
+    assert decide(m, g) == ("attach", 9)                 # live: the goal just tapped by hand
+    assert decide(m, g, oldest=True) == ("attach", 4)    # upload: the first goal of the match
+
+
+class FakeMatchHQ(FakeHQ):
+    """An uploaded video for match 7, already confirmed 1-0 with one unnamed goal event."""
+    def __init__(self):
+        super().__init__([])
+        self.m = {"id": 7, "status": "confirmed", "home_goals": 1, "away_goals": 0,
+                  "home": team(1, "City", "MCI"), "away": team(2, "Milan", "MIL"),
+                  "events": [{"id": 31, "type": "goal", "side": "home", "clip": None}]}
+
+    def match(self, match_id):
+        return self.m
+
+    def add_goal_to(self, match_id, side, minute):
+        raise AssertionError("a confirmed match must not get new goals")
+
+
+def test_agent_upload_mode_attaches_clips():
+    hq = FakeMatchHQ()
+    cfg = {"hold_seconds": 3, "before": 15, "after": 8, "segment_seconds": 2, "buffer_minutes": 5, "match_id": 7}
+    agent = Agent(hq, cfg, Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp()), log=lambda *a: None)
+    agent.poll_every = 0
+    t = 0.0
+    for i in range(10):
+        agent.on_reading(t, code_reading(f"05:{i:02d}", "MCI", "MIL", 0, 0)); t += 0.5
+    for _ in range(20):
+        agent.on_reading(t, Reading(None, None, None, None)); t += 0.5
+    for i in range(10):
+        agent.on_reading(t, code_reading(f"07:{i:02d}", "MCI", "MIL", 1, 0)); t += 0.5
+    assert [j.event_id for j in agent.jobs] == [31]      # the clip goes to the existing goal
+    assert hq.started == []                              # no kick-off in upload mode
+
+
+def test_half_readings_dont_hide_the_celebration():
+    """After a goal the display can come back half read (old score on one side only): the goal is still at the
+    start of the celebration, not after it."""
+    tr = ScoreTracker()
+    tr.reset(2, 1)
+    seq = steady(0, 20, 2700, 2, 1) + hidden(20, 60)
+    seq += steady(60, 64, 2800, 2, None)          # only the home 2 read: says nothing about the new score
+    seq += steady(64, 75, 2824, 2, 2)
+    (g,) = feed_all(tr, seq)
+    assert (g.home, g.away, g.goal_time) == (2, 2, 20), (g.home, g.away, g.goal_time)
+
+
+def test_near_miss_replay_before_a_goal():
+    """A replay of a near miss hides the display too. If the side that later scores is read with its old number
+    after that replay, the goal is at the later celebration."""
+    tr = ScoreTracker()
+    tr.reset(0, 1)
+    seq = steady(0, 20, 2000, 0, 1) + hidden(20, 38)          # near-miss replay
+    seq += steady(38, 60, 2100, 0, None)                        # home still 0 (away unread)
+    seq += hidden(60, 90)                                       # the goal and its celebration
+    seq += steady(90, 100, 2300, None, 1) + steady(100, 110, 2360, 1, 1)
+    (g,) = feed_all(tr, seq)
+    assert (g.side, g.home, g.away, g.goal_time) == ("home", 1, 1, 60), (g.side, g.goal_time)
+
+
+def test_score_shown_before_the_celebration():
+    """Friendly display: the new score appears right at the goal, then the display hides for the celebration.
+    An earlier near-miss replay must not be taken for the goal (the home 0 is never read here)."""
+    tr = ScoreTracker()
+    tr.reset(0, 1)
+    seq = steady(0, 20, 2000, None, 1) + hidden(20, 31)       # near-miss replay
+    seq += steady(31, 69, 2100, None, 1)                        # play on, only the away 1 readable
+    seq += [(69.5, R("37:55", 1, 1)), (70.0, R("37:55", None, None)), (72.5, R("37:58", 1, None))]
+    seq += hidden(73.5, 108.5) + steady(108.5, 115, 2350, 1, 1)
+    (g,) = feed_all(tr, seq)
+    assert (g.side, g.home, g.away) == ("home", 1, 1)
+    assert 64 <= g.goal_time <= 69.5, g.goal_time
+
+
+TESTS = [test_score_shown_before_the_celebration, test_near_miss_replay_before_a_goal, test_half_readings_dont_hide_the_celebration, test_decide_oldest_first_for_uploads, test_agent_upload_mode_attaches_clips, test_parse_team_codes, test_tracker_completes_a_missing_zero, test_orientation, test_find_fixture,
+         test_agent_kicks_off_and_handles_swapped_sides, test_tracker_ignores_clock_misreads, test_tracker_follows_a_clock_that_really_jumps, test_parse_real_frames, test_parse_ignores_left_side_digits, test_tracker_goal_after_hidden_stretch,
          test_tracker_ignores_noise, test_tracker_baseline_from_first_stable_reading, test_tracker_hidden_without_change,
          test_tracker_fallback_goal_time_without_gap, test_tracker_reset, test_tracker_two_goals,
          test_segment_list_and_pick, test_pick_segments_clamps, test_ffmpeg_command_shapes, test_decide,

@@ -4,16 +4,21 @@ Formats (stored as JSON in settings.format):
   {"type": "league", "legs": 1|2}
   {"type": "league_playoff", "legs": 1|2, "playoff": 2|4|8}
   {"type": "groups_knockout", "groups": 2|4|8, "advance": 1|2}
+  {"type": "groups_knockout", "groups": 2, "advance": 3}   group winners straight to the semis, 2nd v 3rd QFs
   {"type": "knockout"}
+Any format with a bracket can add "third_place": true (semi-final losers) and "fifth_place": true
+(quarter-final losers, when there are exactly two quarter-finals).
 
 Teams placed into later rounds are described by "sources":
   S<stage_id>:<group>:<position>   e.g. S1:A:2  = 2nd in group A
   W<match_id>                      winner of that match
+  L<match_id>                      loser of that match (3rd and 5th place)
   BYE                              free pass (knockout with a non-power-of-two field)
 """
 import json
 import math
 import random
+import time
 from contextlib import contextmanager
 
 POINTS_WIN, POINTS_DRAW = 3, 1
@@ -47,8 +52,8 @@ def recommend(n: int) -> dict | None:
         return {"type": "league", "legs": 2}
     if n <= 5:
         return {"type": "league_playoff", "legs": 1, "playoff": 2}
-    if n == 6:
-        return {"type": "league_playoff", "legs": 1, "playoff": 4}
+    if n == 6:  # the Andel classic: 2 groups of 3, winners straight to the semis
+        return {"type": "groups_knockout", "groups": 2, "advance": 3}
     if n <= 11:
         return {"type": "groups_knockout", "groups": 2, "advance": 2}
     if n <= 23:
@@ -78,28 +83,71 @@ def validate(fmt: dict, n: int) -> None:
             raise TournamentError(f"Need more than {fmt['playoff']} teams for this playoff.")
     elif t == "groups_knockout":
         g, adv = fmt.get("groups"), fmt.get("advance")
-        if g not in (2, 4, 8) or adv not in (1, 2):
+        if g not in (2, 4, 8) or adv not in (1, 2, 3):
             raise TournamentError("Invalid group settings.")
-        if min(_group_sizes(n, g)) < max(3, adv + 1):
+        if adv == 3 and g != 2:
+            raise TournamentError("Top 3 going through works with 2 groups.")
+        if min(_group_sizes(n, g)) < (3 if adv == 3 else max(3, adv + 1)):
             raise TournamentError(f"{g} groups need at least {g * 3} teams.")
     elif t == "knockout":
         pass
     else:
         raise TournamentError("Unknown format.")
+    if fmt.get("third_place") and not third_place_ok(fmt, n):
+        raise TournamentError("A 3rd-place match needs semi-finals.")
+    if fmt.get("fifth_place") and not fifth_place_ok(fmt, n):
+        raise TournamentError("A 5th-place match needs exactly two quarter-finals.")
+
+
+def _bracket_entrants(fmt: dict, n: int) -> int:
+    t = fmt.get("type")
+    if t == "league_playoff":
+        return fmt.get("playoff", 0)
+    if t == "groups_knockout":
+        return fmt.get("groups", 0) * fmt.get("advance", 0)
+    if t == "knockout":
+        return n
+    return 0
+
+
+def _played_quarter_finals(fmt: dict, n: int) -> int:
+    """Quarter-finals actually played (byes excluded)."""
+    if fmt.get("type") == "groups_knockout" and fmt.get("advance") == 3:
+        return 2
+    e = _bracket_entrants(fmt, n)
+    size = 1 << math.ceil(math.log2(e)) if e > 1 else 0
+    if size < 8:
+        return 0
+    return e - 4 if size == 8 else 4  # size 8: the first round is the quarter-finals, some of them byes
+
+
+def third_place_ok(fmt: dict, n: int) -> bool:
+    return _bracket_entrants(fmt, n) >= 4
+
+
+def fifth_place_ok(fmt: dict, n: int) -> bool:
+    return _played_quarter_finals(fmt, n) == 2
 
 
 def match_count(fmt: dict, n: int) -> int:
     t = fmt["type"]
+    extra = (1 if fmt.get("third_place") else 0) + (1 if fmt.get("fifth_place") else 0)
     if t == "league":
         return _rr_count(n, fmt["legs"])
     if t == "league_playoff":
-        return _rr_count(n, fmt["legs"]) + fmt["playoff"] - 1
+        return _rr_count(n, fmt["legs"]) + fmt["playoff"] - 1 + extra
     if t == "groups_knockout":
-        return sum(_rr_count(s, 1) for s in _group_sizes(n, fmt["groups"])) + fmt["groups"] * fmt["advance"] - 1
-    return n - 1  # knockout, byes are not played
+        return sum(_rr_count(s, 1) for s in _group_sizes(n, fmt["groups"])) + fmt["groups"] * fmt["advance"] - 1 + extra
+    return n - 1 + extra  # knockout, byes are not played
 
 
 def describe(fmt: dict, n: int) -> str:
+    extras = [x for x, on in (("a 3rd-place match", fmt.get("third_place")), ("a 5th-place match", fmt.get("fifth_place"))) if on]
+    text = _describe(fmt, n)
+    return text + (f" Plus {' and '.join(extras)}." if extras else "")
+
+
+def _describe(fmt: dict, n: int) -> str:
     t = fmt["type"]
     legs = "home and away" if fmt.get("legs") == 2 else "once"
     if t == "league":
@@ -110,6 +158,9 @@ def describe(fmt: dict, n: int) -> str:
     if t == "groups_knockout":
         sizes = _group_sizes(n, fmt["groups"])
         size_txt = f"{min(sizes)}" if min(sizes) == max(sizes) else f"{min(sizes)}-{max(sizes)}"
+        if fmt["advance"] == 3:
+            return (f"2 groups of {size_txt}, top 3 go through: group winners go straight to the semi-finals, "
+                    "2nd and 3rd play quarter-finals.")
         adv = "winner" if fmt["advance"] == 1 else "top 2"
         return f"{fmt['groups']} groups of {size_txt}, {adv} of each group go to the knockout."
     size = 1 << math.ceil(math.log2(n))
@@ -117,7 +168,30 @@ def describe(fmt: dict, n: int) -> str:
     return "Straight knockout" + (f" ({byes} bye{'s' if byes > 1 else ''} in round 1)." if byes else ".")
 
 
-def options(n: int, minutes_per_match: int) -> list[dict]:
+def match_split(fmt: dict, n: int) -> tuple[int, int]:
+    """(group or league matches, playoff matches)."""
+    total = match_count(fmt, n)
+    t = fmt["type"]
+    if t == "knockout":
+        return 0, total
+    if t == "league":
+        return total, 0
+    group = _rr_count(n, fmt["legs"]) if t == "league_playoff" else sum(_rr_count(s, 1) for s in _group_sizes(n, fmt["groups"]))
+    return group, total - group
+
+
+def estimate_minutes(fmt: dict, n: int, group_min: int, playoff_min: int | None = None, break_min: int = 0,
+                     consoles: int = 1) -> int:
+    """Rough length of the night: matches spread over the consoles, playoffs longer, plus the break."""
+    playoff_min = playoff_min or group_min
+    g, k = match_split(fmt, n)
+    rounds = max(1, math.ceil(math.log2(max(2, _bracket_entrants(fmt, n) or n)))) if k else 0
+    ko = max(rounds, math.ceil(k / consoles)) * playoff_min if k else 0
+    return math.ceil(g / consoles) * group_min + ko + (break_min if g and k else 0)
+
+
+def options(n: int, minutes_per_match: int, playoff_min: int | None = None, break_min: int = 0,
+            consoles: int = 1) -> list[dict]:
     """All sensible formats for n teams, with match count and time estimate."""
     cands = [
         {"type": "league", "legs": 1},
@@ -126,6 +200,7 @@ def options(n: int, minutes_per_match: int) -> list[dict]:
         {"type": "league_playoff", "legs": 1, "playoff": 4},
         {"type": "league_playoff", "legs": 1, "playoff": 8},
         {"type": "groups_knockout", "groups": 2, "advance": 2},
+        {"type": "groups_knockout", "groups": 2, "advance": 3},
         {"type": "groups_knockout", "groups": 4, "advance": 2},
         {"type": "groups_knockout", "groups": 8, "advance": 2},
         {"type": "knockout"},
@@ -142,8 +217,10 @@ def options(n: int, minutes_per_match: int) -> list[dict]:
             "format": f,
             "description": describe(f, n),
             "matches": m,
-            "minutes": m * minutes_per_match,
+            "minutes": estimate_minutes(f, n, minutes_per_match, playoff_min, break_min, consoles),
             "recommended": f == rec,
+            "third_place_ok": third_place_ok(f, n),
+            "fifth_place_ok": fifth_place_ok(f, n),
         })
     out.sort(key=lambda o: (not o["recommended"], o["matches"]))
     return out
@@ -245,6 +322,31 @@ class _Builder:
                        short_label=f"R{m['round']}" if not grp else grp)
 
 
+def _add_placing_matches(b: "_Builder", fmt: dict) -> None:
+    """3rd place (semi-final losers) and 5th place (quarter-final losers); the final stays the last match."""
+    if not (fmt.get("third_place") or fmt.get("fifth_place")):
+        return
+    c = b.c
+    ko = c.execute("SELECT id FROM stages WHERE kind='knockout' ORDER BY idx DESC LIMIT 1").fetchone()["id"]
+    last = c.execute("SELECT MAX(round) FROM matches WHERE stage_id=?", (ko,)).fetchone()[0]
+    rnd = lambda r: [m["id"] for m in c.execute(
+        "SELECT id FROM matches WHERE stage_id=? AND round=? AND status<>'bye' AND slot<8 ORDER BY slot", (ko, r))]
+    if fmt.get("fifth_place"):
+        qf = rnd(last - 2)
+        if len(qf) != 2:
+            raise TournamentError("A 5th-place match needs exactly two quarter-finals.")
+        b.match(stage_id=ko, round=last - 1, slot=8, label="5th place", short_label="5P",
+                home_src=f"L{qf[0]}", away_src=f"L{qf[1]}")
+    if fmt.get("third_place"):
+        sf = rnd(last - 1)
+        if len(sf) != 2:
+            raise TournamentError("A 3rd-place match needs semi-finals.")
+        b.match(stage_id=ko, round=last, slot=8, label="3rd place", short_label="3P",
+                home_src=f"L{sf[0]}", away_src=f"L{sf[1]}")
+    b.seq += 1  # the final is played last
+    c.execute("UPDATE matches SET seq=? WHERE stage_id=? AND round=? AND slot=0", (b.seq, ko, last))
+
+
 def clear_tournament(conn) -> None:
     for t in ("votes", "events", "matches", "stage_teams", "stages"):
         conn.execute(f"DELETE FROM {t}")
@@ -291,13 +393,25 @@ def generate(conn, fmt: dict, shuffle: bool = True, rng: random.Random | None = 
                         label=f"Group {m['grp']}", short_label=m["grp"])
             ko = b.stage(1, "knockout", "Knockout")
             src = lambda L, pos: f"S{sid}:{L}:{pos}"
-            if adv == 1:
+            if adv == 3:  # winners straight to the semis; 2nd v 3rd (crossed) play quarter-finals
+                qf1 = b.match(stage_id=ko, round=1, slot=0, label="Quarter-final 1", short_label="QF1",
+                              home_src=src("B", 2), away_src=src("A", 3))
+                qf2 = b.match(stage_id=ko, round=1, slot=1, label="Quarter-final 2", short_label="QF2",
+                              home_src=src("A", 2), away_src=src("B", 3))
+                sf1 = b.match(stage_id=ko, round=2, slot=0, label="Semi-final 1", short_label="SF1",
+                              home_src=src("A", 1), away_src=f"W{qf1}")
+                sf2 = b.match(stage_id=ko, round=2, slot=1, label="Semi-final 2", short_label="SF2",
+                              home_src=src("B", 1), away_src=f"W{qf2}")
+                b.match(stage_id=ko, round=3, slot=0, label="Final", short_label="F",
+                        home_src=f"W{sf1}", away_src=f"W{sf2}")
+            elif adv == 1:
                 first = [(None, src(letters[i], 1), None, src(letters[i + 1], 1)) for i in range(0, g, 2)]
             else:
                 pairs = [(letters[i], letters[i + 1]) for i in range(0, g, 2)]
                 first = [(None, src(x, 1), None, src(y, 2)) for x, y in pairs] + \
                         [(None, src(y, 1), None, src(x, 2)) for x, y in pairs]
-            b.knockout(ko, first)
+            if adv != 3:
+                b.knockout(ko, first)
         else:  # knockout
             size = 1 << math.ceil(math.log2(len(ids)))
             sid = b.stage(0, "knockout", "Knockout")
@@ -310,8 +424,10 @@ def generate(conn, fmt: dict, shuffle: bool = True, rng: random.Random | None = 
                 a, z = seeded.get(order[i]), seeded.get(order[i + 1])
                 first.append((a, None if a else "BYE", z, None if z else "BYE"))
             b.knockout(sid, first)
+        _add_placing_matches(b, fmt)
         conn.execute("UPDATE settings SET value=? WHERE key='format'", (json.dumps(fmt),))
         resolve(conn)
+        assign_consoles(conn)
 
 
 # ---------------------------------------------------------------- results
@@ -360,6 +476,14 @@ def winner_id(conn, match_id: int) -> int | None:
     return m[f"{side}_id"] if side else None
 
 
+def loser_id(conn, match_id: int) -> int | None:
+    m = conn.execute("SELECT * FROM matches WHERE id=?", (match_id,)).fetchone()
+    if not m or m["status"] == "bye":
+        return None
+    side = winner_side(m)
+    return m["away_id" if side == "home" else "home_id"] if side else None
+
+
 def group_complete(conn, stage_id: int, grp: str) -> bool:
     row = conn.execute(
         "SELECT COUNT(*) AS n, SUM(status='confirmed') AS done FROM matches WHERE stage_id=? AND grp=?",
@@ -372,6 +496,8 @@ def resolve_src(conn, src: str) -> int | None:
         return None
     if src[0] == "W":
         return winner_id(conn, int(src[1:]))
+    if src[0] == "L":
+        return loser_id(conn, int(src[1:]))
     if src[0] == "S":
         sid, grp, pos = src[1:].split(":")
         sid, pos = int(sid), int(pos)
@@ -472,6 +598,9 @@ def describe_src(conn, src: str | None) -> str:
     if src[0] == "W":
         m = conn.execute("SELECT short_label FROM matches WHERE id=?", (int(src[1:]),)).fetchone()
         return f"Winner {m['short_label']}" if m else "Winner"
+    if src[0] == "L":
+        m = conn.execute("SELECT short_label FROM matches WHERE id=?", (int(src[1:]),)).fetchone()
+        return f"Loser {m['short_label']}" if m else "Loser"
     if src[0] == "S":
         _, grp, pos = src[1:].split(":")
         pos = int(pos)
@@ -485,9 +614,120 @@ def champion_id(conn) -> int | None:
     if not last:
         return None
     if last["kind"] == "knockout":
-        final = conn.execute("SELECT id FROM matches WHERE stage_id=? ORDER BY round DESC LIMIT 1", (last["id"],)).fetchone()
+        final = conn.execute("SELECT id FROM matches WHERE stage_id=? AND short_label='F'", (last["id"],)).fetchone() or \
+            conn.execute("SELECT id FROM matches WHERE stage_id=? ORDER BY round DESC, slot LIMIT 1", (last["id"],)).fetchone()
         return winner_id(conn, final["id"]) if final else None
     if group_complete(conn, last["id"], ""):
         table = standings(conn, last["id"], "")
         return table[0]["team_id"] if table else None
     return None
+
+
+# ---------------------------------------------------------------- timetable and consoles
+
+def _setting(conn, key: str, default: str = "") -> str:
+    row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    return row["value"] if row and row["value"] != "" else default
+
+
+def planned_start(conn) -> float:
+    """Epoch seconds of the start_time setting today ("17:30"), or now if it isn't set or is unreadable."""
+    hhmm = _setting(conn, "start_time")
+    try:
+        h, m = (int(x) for x in hhmm.split(":"))
+        lt = time.localtime()
+        return time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, h, m, 0, 0, 0, -1))
+    except (ValueError, AttributeError):
+        return time.time()
+
+
+def _plan(conn, now: float, start: float, fixed: bool) -> dict[int, dict]:
+    """Start, end and console for every match that is played (byes excluded).
+
+    Played matches keep their real times. Scheduled ones go in play order onto their console (or, when not
+    fixed, the console that frees first), never before both pairs are free, the matches they depend on are
+    over, the group stage plus the break is over (for playoffs), and every other match is over (for the final).
+    """
+    group = int(_setting(conn, "minutes_per_match", "15")) * 60
+    playoff = int(_setting(conn, "minutes_per_playoff", str(group // 60))) * 60
+    brk = int(_setting(conn, "break_minutes", "0")) * 60
+    consoles = max(1, min(2, int(_setting(conn, "consoles", "1"))))
+    kinds = {r["id"]: r["kind"] for r in conn.execute("SELECT id, kind FROM stages")}
+    has_groups = any(k != "knockout" for k in kinds.values())
+    rows = conn.execute("SELECT * FROM matches WHERE status<>'bye' ORDER BY seq").fetchall()
+    started = any(m["status"] != "scheduled" for m in rows)
+    base = now if started else max(now, start)  # once the night has begun, the planned start no longer matters
+    free = {c: base for c in range(1, consoles + 1)}
+    team_free: dict[int, float] = {}
+    end_of: dict[int, float] = {}
+    plan: dict[int, dict] = {}
+    group_end = 0.0
+
+    def dur(m):
+        return playoff if kinds.get(m["stage_id"]) == "knockout" else group
+
+    for m in rows:  # what has happened (or is happening) keeps its real time
+        if m["status"] == "scheduled":
+            continue
+        c = min(m["console"] or 1, consoles)
+        st = m["started_at"] or m["ended_at"] or now
+        if m["status"] == "live":
+            end = max(now, st + dur(m))
+        else:
+            end = m["ended_at"] or st + dur(m)
+        if m["status"] in ("live", "finished"):
+            free[c] = max(free[c], end)
+            for t in (m["home_id"], m["away_id"]):
+                team_free[t] = max(team_free.get(t, 0), end)
+        end_of[m["id"]] = end
+        if kinds.get(m["stage_id"]) != "knockout":
+            group_end = max(group_end, end)
+        plan[m["id"]] = {"id": m["id"], "console": c, "start": st, "end": end, "status": m["status"]}
+
+    scheduled = [m for m in rows if m["status"] == "scheduled"]
+    final_ids = {m["id"] for m in rows if m["short_label"] == "F"}
+    for m in scheduled:
+        earliest = base
+        for t in (m["home_id"], m["away_id"]):
+            if t:
+                earliest = max(earliest, team_free.get(t, 0))
+        for src in (m["home_src"], m["away_src"]):
+            if src and src[0] in "WL":
+                earliest = max(earliest, end_of.get(int(src[1:]), 0))
+        knockout = kinds.get(m["stage_id"]) == "knockout"
+        if knockout and has_groups:
+            earliest = max(earliest, group_end + brk)
+        if m["id"] in final_ids:
+            earliest = max([earliest] + [p["end"] for p in plan.values()])
+        if fixed and m["console"] and m["console"] <= consoles:
+            c = m["console"]
+        else:
+            c = min(free, key=lambda k: (max(free[k], earliest), k))
+        st = max(free[c], earliest)
+        end = st + dur(m)
+        free[c] = end
+        for t in (m["home_id"], m["away_id"]):
+            if t:
+                team_free[t] = end
+        end_of[m["id"]] = end
+        if not knockout:
+            group_end = max(group_end, end)
+        plan[m["id"]] = {"id": m["id"], "console": c, "start": st, "end": end, "status": "scheduled"}
+    return plan
+
+
+def assign_consoles(conn) -> None:
+    """Give every match that hasn't started a console, planned so both PS4s stay busy (called at generate and
+    when the number of consoles changes)."""
+    plan = _plan(conn, now=time.time(), start=planned_start(conn), fixed=False)
+    for mid, p in plan.items():
+        if p["status"] == "scheduled":
+            conn.execute("UPDATE matches SET console=? WHERE id=?", (p["console"], mid))
+    conn.execute("UPDATE matches SET console=1 WHERE console IS NULL")
+
+
+def timetable(conn, now: float | None = None, start: float | None = None) -> list[dict]:
+    """Every match with its console and planned (or real) start and end, in time order."""
+    now = time.time() if now is None else now
+    start = planned_start(conn) if start is None else start
+    return sorted(_plan(conn, now, start, fixed=True).values(), key=lambda p: (p["start"], p["console"]))

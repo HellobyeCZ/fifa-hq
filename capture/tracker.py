@@ -1,8 +1,11 @@
 """Decide when the score really changed, and when the goal happened.
 
 A goal is a score exactly one higher on one side than the accepted score, read for at least `hold_seconds`
-and `min_reads` readings. The display is hidden during celebrations and replays, so the goal itself is at the
-start of the last hidden stretch (at least `min_gap` long) since the old score was last seen.
+and `min_reads` readings. When the goal happened depends on the game's display style:
+- some styles (the friendly one) show the new score straight away and hide for the celebration a few seconds
+  later: the goal is just before the new score was first seen;
+- others (LaLiga) hide straight away and show the new score after the celebration: the goal is at the start of
+  the last hidden stretch since the old score was last seen, if that stretch ended shortly before the new score.
 """
 from dataclasses import dataclass
 
@@ -20,7 +23,10 @@ class Goal:
 
 
 class ScoreTracker:
-    def __init__(self, hold_seconds=3.0, min_reads=3, min_gap=3.0, fallback_lead=10.0):
+    SCORE_FIRST_WINDOW = 12.0   # a celebration starting this soon after the new score means "score shown first"
+    GAP_TO_SCORE = 30.0         # the new score shows this soon after a celebration that hid the display
+
+    def __init__(self, hold_seconds=3.0, min_reads=3, min_gap=3.0, fallback_lead=4.0):
         self.hold, self.min_reads, self.min_gap, self.lead = hold_seconds, min_reads, min_gap, fallback_lead
         self.reset(None, None)
 
@@ -73,16 +79,24 @@ class ScoreTracker:
         if self._clock_ok(r.clock_seconds):
             self.clocks.append((t, r.clock_seconds))
             self.clocks = self.clocks[-2000:]
-        if r.home is None or r.away is None:
+        if r.home is None and r.away is None:
             return None
-        score = (r.home, r.away)
+        partial = r.home is None or r.away is None
+        if partial:
+            if self.base is None:
+                return None
+            # a lone 0 is often not read: take the unread side from the score we already know
+            score = (self.base[0] if r.home is None else r.home, self.base[1] if r.away is None else r.away)
+        else:
+            score = (r.home, r.away)
 
         if self.base is None:  # no known score yet: take the first one that holds
             if self._see(t, score):
                 self.base, self.last_seen_base, self.cand = score, t, None
             return None
         if score == self.base:
-            self.last_seen_base, self.cand = t, None
+            if not partial:  # half a reading can't tell the old score from the new one
+                self.last_seen_base, self.cand = t, None
             return None
         dh, da = score[0] - self.base[0], score[1] - self.base[1]
         if (dh, da) not in ((1, 0), (0, 1)):
@@ -90,8 +104,15 @@ class ScoreTracker:
         if not self._see(t, score):
             return None
 
-        gaps = [g for g in self.gaps if g[0] >= self.last_seen_base and g[1] <= self.cand_first + 0.001]
-        goal_time = gaps[-1][0] if gaps else self.cand_first - self.lead
+        after = [g for g in self.gaps if self.cand_first < g[0] <= self.cand_first + self.SCORE_FIRST_WINDOW]
+        before = [g for g in self.gaps if g[0] >= self.last_seen_base and g[1] <= self.cand_first + 0.001
+                  and g[1] >= self.cand_first - self.GAP_TO_SCORE]
+        if after:      # new score shown first, celebration right after
+            goal_time = self.cand_first - self.lead
+        elif before:   # hidden for the celebration, new score after it
+            goal_time = before[-1][0]
+        else:
+            goal_time = self.cand_first - self.lead
         before = [c for ts, c in self.clocks if ts <= goal_time and c is not None]
         minute = before[-1] // 60 + 1 if before else None
         goal = Goal("home" if dh else "away", score[0], score[1], goal_time, minute, t)

@@ -52,7 +52,17 @@ def test_confirm_creates_goal_events():
     assert (row["home_goals"], row["away_goals"]) == (2, 1)
 
 
+def test_missing_codes_filled_from_clubs():
+    """Pairs created before codes existed get one from their club; codes already set are kept."""
+    main.conn.execute("INSERT INTO teams(name, short, club, code) VALUES ('Old pair', 'OLD', 'Lille', '')")
+    main.conn.execute("INSERT INTO teams(name, short, club, code) VALUES ('Own code', 'OWN', 'Milan', 'ACM')")
+    main.fill_missing_codes()
+    codes = {r["name"]: r["code"] for r in main.conn.execute("SELECT name, code FROM teams")}
+    assert codes["Old pair"] == "LIL" and codes["Own code"] == "ACM"
+
+
 if __name__ == "__main__":
     test_club_is_a_team_setting()
     test_confirm_creates_goal_events()
+    test_missing_codes_filled_from_clubs()  # last: it adds pairs to the shared database
     print("OK - teams")

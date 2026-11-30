@@ -105,3 +105,8 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
 .sg-opt.on { background: var(--chalk); color: var(--turf-deep); border-color: var(--chalk); font-weight: 600; }
 .sg-clip { min-height: 40px; }
 details.reds summary { padding: 0.4rem 0; }
+
+/* match recording upload */
+.video-up { margin-top: 0.6rem; }
+.video-up .muted { flex: 1; min-width: 12rem; font-size: 0.9rem; }
+.video-job { margin-top: 0.6rem; }

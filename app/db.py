@@ -101,6 +101,8 @@ MIGRATIONS = [
     ("matches", "note", "TEXT NOT NULL DEFAULT ''"),
     ("matches", "decided", "TEXT"),          # NULL | 'et' (extra time / golden goal) | 'pens'
     ("teams", "club", "TEXT NOT NULL DEFAULT ''"),  # the EA FC club the pair plays as all tournament
+    ("teams", "code", "TEXT NOT NULL DEFAULT ''"),  # the club's 3-letter code in the game's score display (MCI)
+    ("matches", "console", "INTEGER"),              # PS4 1 or 2, planned when fixtures are created
 ]
 
 SETTING_DEFAULTS = {
@@ -108,6 +110,10 @@ SETTING_DEFAULTS = {
     "minutes_per_match": "15",
     "format": "",
     "group_draws": "extra_time",   # extra_time | draw
+    "minutes_per_playoff": "20",   # knockout matches are usually played longer
+    "break_minutes": "10",         # pause between the group stage and the playoffs
+    "start_time": "",              # "17:30": when the first match is planned; empty = now
+    "consoles": "1",               # PS4s playing at the same time (1 or 2)
     "archive_key": "",             # archive row the live tournament was saved to
 }
 
