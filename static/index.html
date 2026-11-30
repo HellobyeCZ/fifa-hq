@@ -3,28 +3,80 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#0f3d2e">
+<meta name="theme-color" content="#0b1222">
 <title>FIFA HQ</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="/static/css/base.css?v=2">
+<link rel="stylesheet" href="/static/css/base.css?v=4">
 <style>
-  main { min-height: 100vh; display: grid; place-content: center; gap: 1.4rem; padding: 1.5rem; max-width: 520px; margin: 0 auto; }
-  h1 { font-size: clamp(3rem, 12vw, 5rem); }
-  a.page { display: grid; gap: 0.2rem; padding: 1rem 1.1rem; border: 1px solid var(--line-strong); border-radius: var(--radius); color: var(--chalk); text-decoration: none; background: rgba(10,45,33,.55); }
-  a.page:hover { border-color: var(--yellow); }
-  a.page b { font-family: var(--display); font-weight: 900; font-size: 1.7rem; }
-  a.page span { color: var(--moss); }
+  main { max-width: 980px; margin: 0 auto; padding: clamp(1.2rem, 4vw, 2.6rem) clamp(1rem, 4vw, 2.4rem) 3rem; display: grid; gap: 2.4rem; }
+  #now { display: grid; gap: 0.9rem; }
+  .hero h1 { font-size: clamp(2.8rem, 9vw, 5.2rem); }
+  .hero p { color: var(--muted); font-size: 1.1rem; margin-top: 0.6rem; }
+  .now { padding: 1.2rem 1.4rem; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 1.4rem; align-items: center; }
+  .now .state { grid-column: 1 / -1; display: flex; gap: 0.8rem; align-items: center; color: var(--pitch-muted); font-weight: 600; }
+  .now .s { display: flex; gap: 0.7rem; align-items: stretch; min-width: 0; }
+  .now .s.away { flex-direction: row-reverse; text-align: right; }
+  .now .n { font-family: var(--display); font-weight: 900; font-size: clamp(1.6rem, 4.5vw, 2.6rem); line-height: 1; overflow-wrap: anywhere; }
+  .now .c { color: var(--pitch-muted); font-size: 0.9rem; margin-top: 0.25rem; }
+  .now .sc { font-family: var(--display); font-weight: 900; font-size: clamp(2.8rem, 9vw, 4.6rem); line-height: 0.9; font-variant-numeric: tabular-nums; }
+  .now.quiet { background: var(--night-raised); border: 1px solid var(--line); border-radius: var(--r-lg); }
+  .now.quiet .state, .now.quiet .c { color: var(--muted); }
+  .groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1.6rem 2rem; }
+  .groups h2 { font-size: 1.6rem; margin-bottom: 0.6rem; }
+  a.page { display: grid; gap: 0.15rem; padding: 0.85rem 0; border-top: 1px solid var(--line); color: var(--text); text-decoration: none; }
+  a.page b { font-weight: 600; font-size: 1.1rem; }
+  a.page span { color: var(--muted); font-size: 0.95rem; }
+  a.page:hover b { color: var(--amber); }
 </style>
 </head>
 <body>
   <main>
-    <h1>FIFA HQ</h1>
-    <a class="page" href="/hq"><b>Control</b><span>Run matches, enter results, manage teams. For the laptop. Needs the PIN.</span></a>
-    <a class="page" href="/screen"><b>Big screen</b><span>Live score, standings and replays for the second screen.</span></a>
-    <a class="page" href="/highlights"><b>Highlights</b><span>Clips, match timelines and the goal of the tournament vote.</span></a>
-    <a class="page" href="/reel"><b>Highlights reel</b><span>Every goal clip back to back, on a loop.</span></a>
-    <a class="page" href="/archive"><b>Archive</b><span>Past tournaments and all-time stats.</span></a>
-    <a class="page" href="/remote"><b>Phone control</b><span>The same controls laid out for a phone. Needs the PIN.</span></a>
+    <section class="hero"><h1 id="t-name">FIFA HQ</h1><p id="t-sub">Tournament headquarters for the PS4 nights.</p></section>
+    <section id="now" aria-live="polite"></section>
+    <div class="groups">
+      <section><h2>On this laptop</h2>
+        <a class="page" href="/hq"><b>Control</b><span>Run the matches, enter results, set up pairs and the format. Needs the PIN.</span></a>
+      </section>
+      <section><h2>On the TV</h2>
+        <a class="page" href="/screen"><b>Big screen</b><span>Live score, standings, goal celebrations and replays.</span></a>
+        <a class="page" href="/reel"><b>Highlights reel</b><span>Every goal clip back to back, on a loop.</span></a>
+      </section>
+      <section><h2>On a phone</h2>
+        <a class="page" href="/highlights"><b>Highlights</b><span>Match timelines, clips to download, goal of the tournament vote.</span></a>
+        <a class="page" href="/archive"><b>Archive</b><span>Past tournaments, all-time stats and clubs.</span></a>
+        <a class="page" href="/remote"><b>Phone control</b><span>The controls laid out for a phone. Needs the PIN.</span></a>
+      </section>
+    </div>
   </main>
+  <script src="/static/js/common.js?v=3"></script>
+  <script>
+    (() => {
+      const { esc, sideName, sideColor } = HQ;
+      const side = (s, cls) => `<div class="s ${cls}"><span class="kit" style="--c:${esc(sideColor(s))}"></span><div>
+        <div class="n">${esc(sideName(s))}</div>${s.club ? `<div class="c">${esc(s.club)}</div>` : ""}</div></div>`;
+      const hhmm = (ts) => { const d = new Date(ts * 1000); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+      async function refresh() {
+        let st;
+        try { st = await HQ.api("/api/state"); } catch (e) { return; }
+        const t = st.tournament;
+        document.getElementById("t-name").textContent = t.name;
+        document.title = t.name;
+        document.getElementById("t-sub").textContent = !t.exists ? "No fixtures yet: set up the pairs and the format on Control."
+          : t.champion ? `${t.champion.name} are champions.` : `Match ${t.played} of ${t.total} played.`;
+        const byId = HQ.index(st);
+        const live = (st.console_state || []).map((c) => byId[c.live_id]).filter(Boolean);
+        const next = byId[st.next_id];
+        const el = document.getElementById("now");
+        if (live.length) {
+          el.innerHTML = live.map((m) => `<div class="pitch now"><div class="state"><span class="chip chip-live">Live</span>${esc(m.label)}${t.consoles > 1 ? `, PS4 ${m.console || 1}` : ""}</div>
+            ${side(m.home, "home")}<div class="sc">${m.home_goals}–${m.away_goals}</div>${side(m.away, "away")}</div>`).join("");
+        } else if (next) {
+          el.innerHTML = `<div class="now quiet"><div class="state"><span class="chip chip-yellow">Next up</span>${esc(next.label)}${next.planned_start ? `, planned for ${hhmm(next.planned_start)}` : ""}</div>
+            ${side(next.home, "home")}<div class="sc" style="font-size:1.6rem;color:var(--muted)">v</div>${side(next.away, "away")}</div>`;
+        } else el.innerHTML = "";
+      }
+      HQ.live((msg) => { if (msg.type === "state") refresh(); });
+    })();
+  </script>
 </body>
 </html>

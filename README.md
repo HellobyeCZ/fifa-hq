@@ -9,6 +9,7 @@ Tournament headquarters for 2v2 EA FC couch tournaments. It runs on your laptop;
 | `/screen` | Second screen | Live score, standings or bracket, goal and red-card takeovers, replays. |
 | `/highlights` | Everyone's phones | Highlights reel, match timelines, goal clips to download, goal of the tournament vote. |
 | `/reel` | A TV or spare screen | Every goal clip back to back on a loop, with the scorer and the score at that moment. New goals play next as they come in. Starts muted; tap Sound off/on and Full screen. |
+| `/` | Anyone | Start page: what's live now and links to every page. |
 | `/archive` | Anyone | Past tournaments (tables, bracket, scorers, red cards), all-time stats by player (with the clubs each played) and a Clubs view: who picked which club, its record and how it did each night. |
 
 This version is the base: everything works with manual entry. The capture agent (reading the score from the capture card, recording clips) plugs into the API described at the bottom.
@@ -45,6 +46,8 @@ During each match:
 - **House rule:** a group or league match level at full time goes to extra time, then penalties. The winner gets 2 points, the loser 1. Turn it off under Settings to allow plain draws (1 point each).
 - **Scorers:** every goal has its own row (minute, team, clip): tap who scored it, or "Own goal". That name shows on `/highlights`, the replays and the reel. A result typed in without live tracking gets one row per goal when you confirm it. Red cards are counted per player under "Red cards". After a result the Matchday tab asks "Who scored?" until every goal is named (or you skip).
 - **Note:** an optional line on any match ("golden goal", "adam own goal"). Shown in Fixtures, on `/highlights` and in the archive.
+- **Undo:** kick-off, a goal or card, End match, Confirm result, naming a scorer and deleting an event each show a message with **Undo** for a few seconds (or press U, or Cmd+Z, on the laptop). Taking back a confirmed result works until the next match that depends on it has started.
+- **Keys on the laptop:** G and H add a goal for the home or away pair (then 1, 2… picks who scored), K kicks off, E ends the match, U undoes, ? lists them all. With two PS4s, 1 and 2 choose which console the keys act on.
 - Mistakes: edit or delete any event. Confirmed results can be corrected or reset under **Fixtures**; the bracket updates for matches not yet played.
 - No time to track live? Use **Enter the result without live tracking**.
 
@@ -126,6 +129,10 @@ Plays hundreds of simulated tournaments (every format, 2 to 20 teams) through to
 .venv/bin/python -m tests.test_importer
 .venv/bin/python -m tests.test_teams
 .venv/bin/python -m tests.test_capture
+.venv/bin/python -m tests.test_scorebug
+.venv/bin/python -m tests.test_schedule
+.venv/bin/python -m tests.test_consoles
+.venv/bin/python -m tests.test_undo
 ```
 
 `test_importer` reads the nine spreadsheets from `~/Downloads` and skips if they're not there. Set `FIFA_HQ_DATA=/some/folder` to run the app on a separate data folder for testing.

@@ -3,24 +3,28 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0f3d2e">
+<meta name="theme-color" content="#0b1222">
 <title>Phone control</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="/static/css/base.css?v=2">
-<link rel="stylesheet" href="/static/css/hq.css?v=4">
+<link rel="stylesheet" href="/static/css/base.css?v=4">
+<link rel="stylesheet" href="/static/css/hq.css?v=5">
 <style>
+  /* Phone layout: one column, tabs at the bottom within thumb reach. */
   body { padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
-  main { max-width: 640px; margin: 0 auto; padding: 1rem; display: grid; gap: 1.6rem; }
-  /* bottom tabs */
+  main { max-width: 640px; margin: 0 auto; padding: 1rem; display: grid; gap: 1.4rem; }
+  .site-top .brand { font-size: 1.45rem; overflow: hidden; text-overflow: ellipsis; }
+  .site-top .conn { margin-left: auto; }
   nav.tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: grid; grid-template-columns: repeat(4, 1fr);
-    background: var(--turf-deep); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
-  nav.tabs button { background: none; border: 0; min-height: 60px; color: var(--moss); font-weight: 600; cursor: pointer; border-top: 3px solid transparent; }
-  nav.tabs button[aria-current="page"] { color: var(--chalk); border-top-color: var(--yellow); }
+    background: var(--night-deep); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+  nav.tabs button { min-height: 60px; box-shadow: inset 0 3px 0 transparent; }
+  nav.tabs button[aria-current="page"] { box-shadow: inset 0 3px 0 var(--amber); }
+  .mh .n { font-size: 1.5rem; }
+  .live-match .mh .sc { font-size: 3.6rem; }
 </style>
 </head>
 <body data-layout="phone">
-  <header class="hq-top">
-    <h1 id="t-name">FIFA HQ</h1>
+  <header class="site-top">
+    <a class="brand" href="/remote" id="t-name">FIFA HQ</a>
     <span class="conn" id="conn" title="Live connection"></span>
   </header>
   <main id="view"></main>
@@ -33,14 +37,14 @@
 
   <dialog id="sheet">
     <form method="dialog" id="sheet-form" class="stack">
-      <h2 id="sheet-title" style="font-size:1.6rem">Add event</h2>
+      <h2 id="sheet-title">Add event</h2>
       <div class="seg" id="sheet-side"></div>
       <div class="seg" id="sheet-type">
         <label><input type="radio" name="type" value="goal" checked><span class="ico ico-goal"></span>Goal</label>
         <label><input type="radio" name="type" value="yellow"><span class="ico ico-yellow"></span>Yellow</label>
         <label><input type="radio" name="type" value="red"><span class="ico ico-red"></span>Red</label>
       </div>
-      <div class="field"><span>Who (optional)</span>
+      <div class="field"><span id="sheet-who">Who (optional)</span>
         <div class="sg-opts" id="sheet-players"></div>
         <input name="player" list="players" autocomplete="off" maxlength="40" placeholder="Or type a name" aria-label="Player">
       </div>
@@ -64,7 +68,7 @@
     </form>
   </div>
 
-  <script src="/static/js/common.js?v=2"></script>
-  <script src="/static/js/hq.js?v=10"></script>
+  <script src="/static/js/common.js?v=3"></script>
+  <script src="/static/js/hq.js?v=11"></script>
 </body>
 </html>

@@ -6,6 +6,7 @@
   if (!voter) { voter = Math.random().toString(36).slice(2) + Date.now().toString(36); store.set("hq_voter", voter); }
   let myVote = parseInt(store.get("hq_vote") || "0", 10);
   const reel = HQ.Reel(document.getElementById("reel"));
+  document.getElementById("site-nav").innerHTML = HQ.siteNav("/highlights");
 
   const kit = (side) => `<span class="kit" style="--c:${esc(sideColor(side))}"></span>`;
 

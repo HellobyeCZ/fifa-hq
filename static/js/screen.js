@@ -43,7 +43,7 @@
       return;
     }
     if (t.champion) {
-      el.classList.add("champion");
+      el.classList.add("champion", "pitch");
       el.innerHTML = `<div class="board-state"><span class="chip chip-yellow">Champions</span></div>
         <div class="board-row" style="grid-template-columns:1fr">
           <div class="side"><span class="kit" style="--c:${esc(t.champion.color)}"></span>
@@ -57,10 +57,11 @@
       el.innerHTML = `<div class="board-empty">Waiting for the next round</div>`;
       return;
     }
+    if (m.status !== "scheduled") el.classList.add("pitch");  // the match being played is the floodlit one
     let state;
     if (m.status === "live") state = `<span class="chip chip-live">Live</span>${m.clock ? `<span class="clock num">${esc(m.clock)}</span>` : ""}`;
     else if (m.status === "finished") state = `<span class="chip">Full time</span>`;
-    else state = `<span class="chip chip-yellow">Next up</span>`;
+    else state = `<span class="chip chip-yellow">Next up</span>${m.planned_start ? `<span>planned for ${hhmm(m.planned_start)}</span>` : ""}`;
     const played = m.status !== "scheduled";
     const center = played
       ? `<div><div class="score"><span>${m.home_goals}</span><span class="sep">–</span><span>${m.away_goals}</span></div>${m.pen_home !== null ? `<div class="pens">${m.pen_home}–${m.pen_away} on penalties</div>` : m.decided === "et" ? `<div class="pens">after extra time</div>` : ""}</div>`
@@ -141,7 +142,7 @@
     const pens = withScore && m.pen_home !== null ? `, ${m.pen_home}–${m.pen_away} pens` : withScore && m.decided === "et" ? ", aet" : "";
     return `<li><span class="h">${kit(m.home)}<span class="n">${esc(sideName(m.home))}</span></span>${mid}
       <span class="a"><span class="n">${esc(sideName(m.away))}</span>${kit(m.away)}</span>
-      <span class="meta">${!withScore && m.planned_start ? `${hhmm(m.planned_start)} · ` : ""}${two() ? `PS4 ${m.console || 1} · ` : ""}${esc(m.label)}${pens}</span></li>`;
+      <span class="meta">${!withScore && m.planned_start ? `<b>${hhmm(m.planned_start)}</b> ` : ""}${esc(m.label)}${two() ? `, PS4 ${m.console || 1}` : ""}${pens}</span></li>`;
   }
 
   function renderSide() {
@@ -158,7 +159,7 @@
     $("t-name").textContent = t.name;
     document.title = `${t.name}: Big Screen`;
     const busyNow = (st.console_state || []).filter((c) => c.live_id || c.finished_id).length;
-    $("t-progress").textContent = t.exists ? `${two() ? `PS4 ${myConsole} · ` : ""}Match ${Math.min(t.played + busyNow, t.total) || 0} of ${t.total}` : "";
+    $("t-progress").textContent = t.exists ? `${two() ? `PS4 ${myConsole}, ` : ""}match ${Math.min(t.played + busyNow, t.total) || 0} of ${t.total}` : "";
     renderBoard();
     renderSide();
     if (!st.stages.length) { $("main-panel").innerHTML = ""; return; }
@@ -185,7 +186,7 @@
     if (item.kind === "replay") {
       node.className = "replay";
       node.innerHTML = `<video playsinline autoplay ${unlocked ? "" : "muted"} src="${esc(item.url)}"></video>
-        <div class="caption"><span class="kit" style="--c:${esc(item.color)}"></span><span class="big">Replay</span><span>${esc(item.text)}</span></div>`;
+        <div class="caption"><span class="big">Replay</span><span class="txt"><span class="kit" style="--c:${esc(item.color)}"></span>${esc(item.text)}</span></div>`;
       const v = node.querySelector("video");
       let done = false;
       const finish = () => { if (done) return; done = true; node.remove(); next(); };
@@ -205,8 +206,8 @@
       ms = 7000;
     } else {
       node.className = "banner";
-      node.innerHTML = `<div class="inner">${item.card ? `<span class="card" style="background:${item.card}"></span>` : ""}
-        <span class="big">${esc(item.title)}</span><span>${esc(item.text || "")}</span></div>`;
+      node.innerHTML = `<div class="inner"><span class="big">${esc(item.title)}</span>${item.card ? `<span class="card" style="background:${item.card}"></span>` : ""}
+        <span class="txt">${esc(item.text || "")}</span></div>`;
     }
     document.body.appendChild(node);
     setTimeout(() => { node.remove(); next(); }, ms);

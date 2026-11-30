@@ -2,6 +2,7 @@
 (() => {
   const { api, esc } = HQ;
   const view = document.getElementById("view");
+  document.getElementById("site-nav").innerHTML = HQ.siteNav("/archive");
   const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   const OWN = "own goal";
   let list = null;
@@ -93,7 +94,7 @@
   }
 
   function fixtureHtml(m, kit) {
-    const extra = [m.group, mark(m), m.note].filter(Boolean).join(" · ");
+    const extra = [m.group, mark(m), m.note].filter(Boolean).join(", ");
     return `<li><span class="time num">${esc(m.time || "")}</span><span class="h">${team(m.home)}</span>
       <span class="sc num">${m.hg}–${m.ag}</span><span>${team(m.away)}</span>
       ${extra ? `<span class="meta">${esc(extra)}</span>` : ""}</li>`;

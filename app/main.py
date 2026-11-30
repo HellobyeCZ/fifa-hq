@@ -719,6 +719,27 @@ async def api_tally(match_id: int, body: TallyIn):
     return {"ok": True}
 
 
+@app.post("/api/matches/{match_id}/unconfirm", dependencies=[Depends(require_pin)])
+async def api_unconfirm(match_id: int):
+    """Undo "Confirm result": back to waiting for confirmation, unless a match it decides has already started."""
+    m = get_match(match_id)
+    if m["status"] != "confirmed":
+        raise HTTPException(409, "This result isn't confirmed.")
+    fed = conn.execute("SELECT id FROM matches WHERE status NOT IN ('scheduled','bye') AND "
+                       "(home_src IN (?, ?) OR away_src IN (?, ?))",
+                       (f"W{match_id}", f"L{match_id}", f"W{match_id}", f"L{match_id}")).fetchone()
+    if fed:
+        raise HTTPException(409, "The next match has already started, so this result can't be taken back. Correct it under Fixtures instead.")
+    if busy(match_id, m["console"] or 1, (m["home_id"], m["away_id"])):
+        raise HTTPException(409, f"PS4 {m['console'] or 1} already has a match to confirm. Confirm that one first.")
+    with engine.tx(conn):
+        conn.execute("UPDATE matches SET status='finished' WHERE id=?", (match_id,))
+        conn.execute("UPDATE events SET status='provisional' WHERE match_id=?", (match_id,))
+        engine.resolve(conn)
+    await changed()
+    return {"ok": True}
+
+
 class MatchPatch(BaseModel):
     note: str = Field(max_length=80)
 

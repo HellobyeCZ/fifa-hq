@@ -6,7 +6,7 @@ Local tournament app for 2v2 EA FC 24 couch tournaments on PS4. Fixed pairs, one
 
 - Start: `bash start-mac.command` (creates `.venv`, installs `requirements.txt`, runs `python -m app.main`, keeps the Mac awake). Windows: `start-windows.bat`.
 - Port and PIN live in `data/config.json` (created on first run, PIN printed in the terminal).
-- Tests: `.venv/bin/python -m tests.test_engine` simulates every format for 2 to 20 teams through to a champion. Run it after any change to `app/engine.py`. Also `tests.test_db`, `tests.test_scoring`, `tests.test_archive`, `tests.test_importer` (reads the nine spreadsheets from `~/Downloads`). Plain scripts with `assert`, no pytest.
+- Tests: `.venv/bin/python -m tests.test_engine` simulates every format for 2 to 20 teams through to a champion. Run it after any change to `app/engine.py`. Also `tests.test_db`, `tests.test_scoring`, `tests.test_archive`, `tests.test_teams`, `tests.test_schedule`, `tests.test_consoles`, `tests.test_undo`, `tests.test_importer` (reads the nine spreadsheets from `~/Downloads`), `tests.test_capture`, `tests.test_scorebug`. Plain scripts with `assert`, no pytest.
 - `FIFA_HQ_DATA=/path` runs the app on another data folder (db, config, clips). Use it for UI testing so `data/fifa.db` stays untouched.
 
 ## Layout
@@ -26,7 +26,10 @@ Local tournament app for 2v2 EA FC 24 couch tournaments on PS4. Fixed pairs, one
   - `archive.html` + `js/archive.js`: past tournaments and all-time stats, read-only.
   - `reel.html` + `js/reel.js` + `css/reel.css`: the highlights reel (`HQ.Reel(root)`, `update(state)`), every goal clip on a loop; also embedded at the top of `/highlights`.
 - Scorers are named per goal event (`PATCH /api/events/{id}` with `player`; "own goal" is credited to the side that benefits). Confirming a result calls `scoring.ensure_goal_events` so a typed-in result has one goal event per goal. Red cards are counted per player with `PUT /api/matches/{id}/tally` and `"goals": null`.
-  - `js/common.js`: API helper (sends `X-PIN`), live WebSocket with reconnect, shared helpers.
+  - `js/common.js`: API helper (sends `X-PIN`), live WebSocket with reconnect, `toast(msg, isError, undo)` (with an Undo button), `ask({title, body, ok, danger})` (styled confirm, returns a Promise), `siteNav(current)` (the shared page links in `.site-top`), shared helpers.
+  - `index.html`: start page, what's live and links to every page.
+- Undo: `hq.js` keeps the last action (`done(msg, undo)`); the toast's Undo, U or Cmd+Z reverses it (delete the event, re-add it, reset or resume the match, `POST /api/matches/{id}/unconfirm`). Unconfirm refuses once a match fed by `W<id>`/`L<id>` has started. Dangerous actions with no undo (reset, delete a pair, start over) use `HQ.ask`.
+- Keyboard (laptop only, `onKey` in `hq.js`): G/H goal sheet, 1…n pick the scorer inside it, K kick off, E end match, U undo, ? help, 1/2 choose the console the keys act on.
 
 ## Key concepts
 
@@ -44,7 +47,7 @@ Local tournament app for 2v2 EA FC 24 couch tournaments on PS4. Fixed pairs, one
 
 ## Design
 
-Turf green background with mowing stripes, chalk white text, referee-card yellow and red as the only accents. Fonts: Big Shoulders Display (headings, scores) and Barlow (body). Tokens are in `static/css/base.css`. Keep copy plain and in sentence case.
+"Under the lights": a dark navy stand (`--night`, `--night-raised`, `--night-deep`) where only the live or featured match is floodlit as a pitch (`.pitch`: green mowing stripes, chalk halfway line and centre circle). Amber (`--amber`) marks live and the primary action; referee-card yellow and red stay for cards. The TV uses broadcast-style lower thirds for banners and replays. Fonts: Big Shoulders Display (headings, scores) and Barlow (body), bundled. Tokens and shared components (`.btn`, `.chip`, `.site-top`, `#toast`, `dialog.ask`) are in `static/css/base.css`. Keep copy plain and in sentence case; no all-caps labels, no "·"-joined meta strings. Bump the `?v=` on a CSS/JS link when the file changes.
 
 ## Capture agent (`capture/`, macOS)
 

@@ -18,11 +18,20 @@
   const clearDrafts = (prefix) => Object.keys(drafts).forEach((k) => k.startsWith(prefix) && delete drafts[k]);
   const inp = (key, attrs = "", d = "") => `<input data-draft="${key}" value="${esc(dv(key, d))}" ${attrs}>`;
 
-  function readableOn(hex) {
-    const n = parseInt((hex || "#000000").slice(1), 16);
-    const lum = (0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
-    return lum > 0.6 ? "#0a2d21" : "#f2f4ec";
+  // ------------------------------------------------------------------ undo
+  // The last quick action can be taken back from the toast (or with U / Cmd+Z on the laptop).
+  let undoLast = null;
+  function done(msg, undo) {
+    undoLast = undo || null;
+    toast(msg, false, undo ? () => runUndo() : null);
   }
+  async function runUndo() {
+    const u = undoLast;
+    undoLast = null;
+    if (!u) return toast("Nothing to undo.");
+    if (await act(u.fn)) toast(u.msg);
+  }
+
   const kit = (side) => `<span class="kit" style="--c:${esc(sideColor(side))}"></span>`;
 
   async function act(fn, okMsg) {
@@ -186,7 +195,7 @@
     // phone with two PS4s: a switch, one console at a time (the laptop shows both side by side)
     const pick = st.console_state.find((c) => c.console === phoneConsole) || st.console_state[0];
     const sw = `<div class="seg" role="tablist">${st.console_state.map((c) => `<label><input type="radio" name="ps-pick" value="${c.console}"
-      ${c.console === pick.console ? "checked" : ""}>${psLabel(c.console)}${c.live_id ? " · live" : c.finished_id ? " · to confirm" : ""}</label>`).join("")}</div>`;
+      ${c.console === pick.console ? "checked" : ""}>${psLabel(c.console)}${c.live_id ? ", live" : c.finished_id ? ", to confirm" : ""}</label>`).join("")}</div>`;
     return top + sw + consoleView(pick);
   }
 
@@ -216,6 +225,10 @@
   const hhmm = (ts) => { if (!ts) return ""; const d = new Date(ts * 1000); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 
   // One console: its live match, the match waiting for confirmation, or what's next on it.
+  // The console the keyboard acts on (1 or 2); the laptop marks it.
+  let activeConsole = 1;
+  const isActive = (m) => !two() || (m.console || 1) === activeConsole;
+
   function consoleView(cs) {
     const live = byId[cs.live_id], fin = byId[cs.finished_id], nxt = byId[cs.next_id];
     let html = "";
@@ -229,21 +242,26 @@
     else if (fin) html += confirmView(fin);
     else if (nxt) html += nextView(nxt);
     else if (!st.tournament.champion) html += `<section class="panel"><h2>Waiting</h2><p class="muted">The next match on ${psLabel(cs.console)} is decided when the current round is complete.</p></section>`;
-    return html;
+    return `<div class="console-panel${two() && DESK && cs.console === activeConsole ? " active" : ""}">${html}</div>`;
   }
 
+  const keyHint = (m, key) => (DESK && isActive(m) ? ` <kbd>${key}</kbd>` : "");
+
   function liveView(m) {
-    const btn = (side, type, label) => {
-      const s = m[side], c = sideColor(s);
+    const btn = (side, type) => {
+      const s = m[side];
       return type === "goal"
-        ? `<button class="goal-btn" style="--c:${esc(c)};--fg:${readableOn(c)}" data-act="add-ev" data-side="${side}" data-type="goal" data-match="${m.id}">Goal ${esc(sideName(s, true))}</button>`
-        : `<button class="btn" data-act="add-ev" data-side="${side}" data-type="yellow" data-match="${m.id}"><span class="ico ico-yellow"></span>${label} ${esc(sideName(s, true))}</button>`;
+        ? `<button class="goal-btn ${side}" style="--c:${esc(sideColor(s))}" data-act="add-ev" data-side="${side}" data-type="goal" data-match="${m.id}">Goal ${esc(sideName(s, true))}${keyHint(m, side === "home" ? "G" : "H")}</button>`
+        : `<button class="btn" data-act="add-ev" data-side="${side}" data-type="yellow" data-match="${m.id}"><span class="ico ico-yellow"></span>Card ${esc(sideName(s, true))}</button>`;
     };
-    return `<section>
+    return `<section class="pitch live-match">
       <div class="row"><span class="chip chip-live">Live</span><span class="label">${esc(m.label)}</span>${m.clock ? `<span class="label num">${esc(m.clock)}</span>` : ""}</div>
       ${matchHead(m, true)}
       <div class="goal-btns">${btn("home", "goal")}${btn("away", "goal")}</div>
-      <div class="card-btns">${btn("home", "card", "Card")}${btn("away", "card", "Card")}</div>
+      <div class="card-btns">${btn("home", "card")}${btn("away", "card")}</div>
+      <button class="btn btn-block end-btn" data-act="end" data-id="${m.id}">End match${keyHint(m, "E")}</button>
+    </section>
+    <section>
       <h3>Events</h3>${eventsList(m)}
       <details><summary>Fix the score without adding an event</summary>
         <div class="stack"><div class="score-in">
@@ -252,7 +270,6 @@
           <label class="field" style="text-align:right">${esc(sideName(m.away))}${inp(`fix${m.id}a`, 'type="number" inputmode="numeric" min="0" max="99" class="num-in"', String(m.away_goals))}</label>
         </div><button class="btn" data-act="set-score" data-id="${m.id}">Save score</button></div>
       </details>
-      <button class="btn btn-block" style="margin-top:.6rem" data-act="end" data-id="${m.id}">End match</button>
     </section>`;
   }
 
@@ -271,19 +288,19 @@
 
   function nextView(m) {
     const later = st.timetable_ids.map((id) => byId[id]).filter((x) => x.id !== m.id && (x.console || 1) === (m.console || 1)).slice(0, 3);
-    return `<section>
+    return `<section class="next-panel">
       <div class="row"><span class="chip chip-yellow">Next up</span><span class="label">${esc(m.label)}</span>
-        ${m.planned_start ? `<span class="label num">planned ${hhmm(m.planned_start)}</span>` : ""}</div>
+        ${m.planned_start ? `<span class="label num">planned for ${hhmm(m.planned_start)}</span>` : ""}</div>
       ${matchHead(m, false)}
-      <div class="stack" style="margin-top:1rem">
+      <div class="stack" style="margin-top:1.1rem">
         ${!m.home.club || !m.away.club ? `<p class="muted">Set each pair's club on the Teams tab; it stays the same all tournament.</p>` : ""}
-        <button class="btn btn-primary btn-block" data-act="kickoff" data-id="${m.id}" data-console="${m.console || 1}" style="min-height:56px;font-size:1.15rem">Kick off${two() ? ` on ${psLabel(m.console)}` : ""}</button>
+        <button class="btn btn-primary btn-block" data-act="kickoff" data-id="${m.id}" data-console="${m.console || 1}" style="min-height:58px;font-size:1.15rem">Kick off${two() ? ` on ${psLabel(m.console)}` : ""}${keyHint(m, "K")}</button>
       </div>
       <details style="margin-top:.6rem"><summary>Enter the result without live tracking</summary>${resultForm(m, `q${m.id}`, "Save result")}</details>
       ${videoBlock(m)}
-      ${later.length ? `<h3>After this</h3><ul class="fx">${later.map((x) => `<li style="padding:.5rem 0;display:flex;gap:.5rem;align-items:center">
-        <span class="muted num">${hhmm(x.planned_start)}</span>${kit(x.home)}<span>${esc(sideName(x.home))}</span><span class="muted">v</span><span>${esc(sideName(x.away))}</span>${kit(x.away)}</li>`).join("")}</ul>` : ""}
-    </section>`;
+    </section>
+    ${later.length ? `<section><h3>After this on ${psLabel(m.console)}</h3><ul class="after-this">${later.map((x) => `<li>
+        <span class="num">${hhmm(x.planned_start)}</span>${kit(x.home)}<span>${esc(sideName(x.home))}</span><span class="muted">v</span><span>${esc(sideName(x.away))}</span>${kit(x.away)}</li>`).join("")}</ul></section>` : ""}`;
   }
 
   // ------------------------------------------------------------------ Fixtures tab
@@ -497,11 +514,11 @@
     if (DESK && tab === "match") {
       view.classList.toggle("two", st.tournament.exists && two());
       const matchCols = st.tournament.exists && two()
-        ? st.console_state.map((cs, i) => `<div class="col"><h2 class="col-title">${psLabel(cs.console)}</h2>${i === 0 ? matchTop() : ""}${consoleView(cs)}</div>`).join("")
+        ? st.console_state.map((cs, i) => `<div class="col"><h2 class="col-title">${psLabel(cs.console)}<small>${cs.console === activeConsole ? "keys act here" : `press ${cs.console} for keys`}</small></h2>${i === 0 ? matchTop() : ""}${consoleView(cs)}</div>`).join("")
         : `<div class="col"><h2 class="col-title">Match</h2>${renderMatch()}</div>`;
       view.innerHTML = `${matchCols}
-        <div class="col"><h2 class="col-title">Schedule</h2>${renderFixtures()}</div>
-        <div class="col standings"><h2 class="col-title">Standings</h2>${renderStandings()}</div>`;
+        <div class="col side-col"><h2 class="col-title">Schedule</h2>${renderFixtures()}</div>
+        <div class="col side-col standings"><h2 class="col-title">Standings</h2>${renderStandings()}</div>`;
       return;
     }
     view.innerHTML = { match: renderMatch, fixtures: renderFixtures, teams: renderTeams, share: renderShare }[tab]();
@@ -589,7 +606,10 @@
     switch (b.dataset.act) {
       case "tab": setTab(b.dataset.tab); break;
       case "kickoff":
-        if (await act(() => api(`/api/matches/${id}/start`, { method: "POST", body: b.dataset.console ? { console: parseInt(b.dataset.console, 10) } : {} }), "Kick-off")) setTab("match");
+        if (await act(() => api(`/api/matches/${id}/start`, { method: "POST", body: b.dataset.console ? { console: parseInt(b.dataset.console, 10) } : {} }))) {
+          done(`Kicked off: ${sideName(m.home)} v ${sideName(m.away)}`, { msg: "Kick-off undone", fn: () => api(`/api/matches/${id}/reset`, { method: "POST" }) });
+          setTab("match");
+        }
         break;
       case "add-ev": openSheet({ matchId: parseInt(b.dataset.match, 10), side: b.dataset.side, type: b.dataset.type }); break;
       case "edit-ev": {
@@ -598,27 +618,57 @@
         openSheet({ matchId: mm.id, side: ev.side, type: ev.type, event: ev });
         break;
       }
-      case "del-ev": if (confirm("Delete this event? A goal also comes off the score.")) await act(() => api(`/api/events/${id}`, { method: "DELETE" }), "Event deleted"); break;
+      case "del-ev": {
+        const mm = byId[parseInt(b.dataset.match, 10)];
+        const ev = mm && mm.events.find((x) => x.id === id);
+        const what = ev && ev.type === "goal" ? "Goal" : "Card";
+        // a goal with a clip, or one in a confirmed match, can't come back: ask first
+        if (!ev || ev.clip_url || mm.status === "confirmed") {
+          const ok = await HQ.ask({ title: `Delete this ${what.toLowerCase()}?`, danger: true, ok: `Delete ${what.toLowerCase()}`,
+            body: `${ev && ev.type === "goal" ? "It comes off the score. " : ""}${ev && ev.clip_url ? "Its clip is deleted too. " : ""}This can't be undone.` });
+          if (ok) await act(() => api(`/api/events/${id}`, { method: "DELETE" }), `${what} deleted`);
+          break;
+        }
+        if (await act(() => api(`/api/events/${id}`, { method: "DELETE" }))) {
+          done(`${what} deleted`, { msg: `${what} restored`, fn: () => api(`/api/matches/${mm.id}/events`, { method: "POST",
+            body: { type: ev.type, side: ev.side, player: ev.player || "", minute: ev.minute, source: ev.source } }) });
+        }
+        break;
+      }
       case "set-score": {
         const h = intOrNull(dv(`fix${id}h`, m.home_goals)), a = intOrNull(dv(`fix${id}a`, m.away_goals));
         if (h === null || a === null) return toast("Enter both scores.", true);
         if (await act(() => api(`/api/matches/${id}/score`, { method: "POST", body: { home_goals: h, away_goals: a } }), "Score saved")) clearDrafts(`fix${id}`);
         break;
       }
-      case "end": if (confirm("End the match? You can still go back to live before confirming.")) await act(() => api(`/api/matches/${id}/end`, { method: "POST" }), "Full time"); break;
+      case "end":
+        if (await act(() => api(`/api/matches/${id}/end`, { method: "POST" }))) {
+          done(`Full time: ${sideName(m.home)} ${m.home_goals}–${m.away_goals} ${sideName(m.away)}`, { msg: "Back to live", fn: () => api(`/api/matches/${id}/resume`, { method: "POST" }) });
+        }
+        break;
       case "resume": await act(() => api(`/api/matches/${id}/resume`, { method: "POST" })); break;
       case "result": {
         const body = resultBody(b.dataset.key, m);
         if (!body) return toast("Enter both scores.", true);
-        if (await act(() => api(`/api/matches/${id}/result`, { method: "POST", body }), "Result saved")) {
+        const before = m.status;
+        if (await act(() => api(`/api/matches/${id}/result`, { method: "POST", body }))) {
           clearDrafts(b.dataset.key);
           skipTally.delete(id);
+          const text = `Result confirmed: ${sideName(m.home)} ${body.home_goals}–${body.away_goals} ${sideName(m.away)}`;
+          if (before === "finished") done(text, { msg: "Result back to unconfirmed", fn: () => api(`/api/matches/${id}/unconfirm`, { method: "POST" }) });
+          else if (before === "scheduled") done(text, { msg: "Result removed", fn: () => api(`/api/matches/${id}/reset`, { method: "POST" }) });
+          else done("Result corrected");
         }
         break;
       }
       case "pick": {
         const player = b.dataset.player;
-        await act(() => api(`/api/events/${id}`, { method: "PATCH", body: { player } }), player ? `Goal: ${player === OWN ? "own goal" : player}` : "Scorer cleared");
+        const ev = st.matches.flatMap((x) => x.events).find((x) => x.id === id);
+        const prev = ev ? ev.player || "" : "";
+        if (await act(() => api(`/api/events/${id}`, { method: "PATCH", body: { player } }))) {
+          done(player ? `Scorer: ${player === OWN ? "own goal" : player}` : "Scorer cleared",
+            { msg: "Scorer changed back", fn: () => api(`/api/events/${id}`, { method: "PATCH", body: { player: prev } }) });
+        }
         break;
       }
       case "red": {
@@ -639,7 +689,12 @@
         if (r) toast(st.tournament.archive_key ? "Archive updated" : "Tournament archived");
         break;
       }
-      case "reset-match": if (confirm("Reset this match? Its score and events are deleted.")) await act(() => api(`/api/matches/${id}/reset`, { method: "POST" }), "Match reset"); break;
+      case "reset-match":
+        if (await HQ.ask({ title: "Reset this match?", danger: true, ok: "Reset match",
+          body: "Its score, goals, cards and clips are deleted and it goes back to not played. This can't be undone." })) {
+          await act(() => api(`/api/matches/${id}/reset`, { method: "POST" }), "Match reset");
+        }
+        break;
       case "toggle-fx": open.has(id) ? open.delete(id) : open.add(id); render(); break;
       case "add-team": {
         const p1 = dv("nt-p1").trim(), p2 = dv("nt-p2").trim();
@@ -659,7 +714,13 @@
         if (await act(() => api(`/api/teams/${id}`, { method: "PUT", body }), "Team saved")) { clearDrafts(k); editingTeam = null; render(); }
         break;
       }
-      case "del-team": if (confirm("Remove this team?")) { if (await act(() => api(`/api/teams/${id}`, { method: "DELETE" }), "Team removed")) formats = null; } break;
+      case "del-team": {
+        const tm = st.teams.find((x) => x.id === id);
+        if (await HQ.ask({ title: `Remove ${tm ? tm.name : "this pair"}?`, danger: true, ok: "Remove pair", body: "You can add them again later." })) {
+          if (await act(() => api(`/api/teams/${id}`, { method: "DELETE" }), "Pair removed")) formats = null;
+        }
+        break;
+      }
       case "generate": {
         const fmt = JSON.parse(chosenFormat);
         const o = (formats.options || []).find((x) => JSON.stringify(x.format) === chosenFormat) || {};
@@ -669,7 +730,8 @@
         break;
       }
       case "start-over":
-        if (confirm(`Start over? All fixtures and results are deleted. Teams stay.${st.tournament.champion && !st.tournament.archive_key ? " This tournament isn't in the archive yet." : ""}`)) {
+        if (await HQ.ask({ title: "Start over?", danger: true, ok: "Delete fixtures and results",
+          body: `All fixtures, results and clips are deleted; the pairs stay.${st.tournament.champion && !st.tournament.archive_key ? " This tournament isn't in the archive yet: archive it first if you want to keep it." : ""} This can't be undone.` })) {
           if (await act(() => api("/api/tournament/reset", { method: "POST" }), "Fixtures deleted")) formats = null;
         }
         break;
@@ -716,15 +778,25 @@
     const type = sform.querySelector("input[name=type]:checked").value;
     const names = [...((m[side].team && m[side].team.players) || []), ...(type === "goal" ? [OWN] : [])];
     const box = document.getElementById("sheet-players");
-    box.innerHTML = names.map((p) => `<button type="button" class="btn sg-opt${same(sform.player.value, p) ? " on" : ""}" data-pick="${esc(p)}"
-      aria-pressed="${same(sform.player.value, p)}">${esc(p === OWN ? "Own goal" : p)}</button>`).join("")
+    const who = document.getElementById("sheet-who");
+    if (who) who.textContent = names.length ? `${type === "goal" ? "Who scored?" : "Who got the card?"} Pick to save straight away${DESK ? ", or press " + names.map((_, i) => i + 1).join(", ") : ""}` : "Who (optional)";
+    box.innerHTML = names.map((p, i) => `<button type="button" class="btn sg-opt${same(sform.player.value, p) ? " on" : ""}" data-pick="${esc(p)}"
+      aria-pressed="${same(sform.player.value, p)}">${esc(p === OWN ? "Own goal" : p)}${DESK ? ` <kbd>${i + 1}</kbd>` : ""}</button>`).join("")
       || `<span class="muted">Name the players on the Teams tab to pick them here.</span>`;
+  }
+  function pickAndSave(name) {
+    sform.player.value = name;
+    sheet.close("save");
   }
   document.getElementById("sheet-players").addEventListener("click", (e) => {
     const b = e.target.closest("[data-pick]");
-    if (!b) return;
-    sform.player.value = same(sform.player.value, b.dataset.pick) ? "" : b.dataset.pick;
-    sheetPlayers();
+    if (b) pickAndSave(b.dataset.pick);
+  });
+  sheet.addEventListener("keydown", (e) => {
+    if (e.target.tagName === "INPUT" && e.target.type !== "radio") return;
+    const picks = [...document.querySelectorAll("#sheet-players [data-pick]")];
+    const n = parseInt(e.key, 10);
+    if (n >= 1 && n <= picks.length) { e.preventDefault(); pickAndSave(picks[n - 1].dataset.pick); }
   });
   sform.addEventListener("change", (e) => { if (["side", "type"].includes(e.target.name)) sheetPlayers(); });
   sform.player.addEventListener("input", sheetPlayers);
@@ -737,11 +809,65 @@
     if (sheetCtx.event) {
       await act(() => api(`/api/events/${sheetCtx.event.id}`, { method: "PATCH", body: { player: sform.player.value, minute: minuteVal, side } }), "Event updated");
     } else {
-      await act(() => api(`/api/matches/${sheetCtx.matchId}/events`, { method: "POST", body: { type, side, player: sform.player.value, minute: minuteVal } }),
-        type === "goal" ? "Goal added" : "Card added");
+      const m = byId[sheetCtx.matchId];
+      const r = await act(() => api(`/api/matches/${sheetCtx.matchId}/events`, { method: "POST", body: { type, side, player: sform.player.value, minute: minuteVal } }));
+      if (r && r.id) {
+        const what = type === "goal" ? "Goal" : type === "red" ? "Red card" : "Yellow card";
+        done(`${what} for ${sideName(m[side], true)}${sform.player.value ? `: ${sform.player.value === OWN ? "own goal" : sform.player.value}` : ""}`,
+          { msg: `${what} removed`, fn: () => api(`/api/events/${r.id}`, { method: "DELETE" }) });
+      }
     }
     sheetCtx = null;
   });
+
+  // ------------------------------------------------------------------ keyboard (laptop)
+  const KEYS = [["G", "Goal for the home pair (left)"], ["H", "Goal for the away pair (right)"], ["1, 2, 3", "In the goal window: pick the scorer"],
+    ["K", "Kick off the next match"], ["E", "End the live match"], ["U", "Undo the last action (also Cmd+Z)"], ["1, 2", "With two PS4s: which console the keys act on"], ["?", "This list"]];
+
+  function showKeys() {
+    const d = document.createElement("dialog");
+    d.className = "ask";
+    d.innerHTML = `<h2>Keyboard shortcuts</h2><div class="keys">${KEYS.map(([k, t]) => `<kbd>${k}</kbd><span>${t}</span>`).join("")}</div>
+      <div class="acts"><button class="btn btn-primary" value="ok">Done</button></div>`;
+    d.addEventListener("click", (e) => { if (e.target.closest("button") || e.target === d) d.close(); });
+    d.addEventListener("close", () => d.remove());
+    document.body.appendChild(d);
+    d.showModal();
+  }
+
+  function onKey(e) {
+    if (!DESK || !st || document.querySelector("dialog[open]")) return;
+    const t = e.target;
+    if (t && (["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName) || t.isContentEditable)) return;
+    const k = e.key.toLowerCase();
+    if ((e.metaKey || e.ctrlKey) && k === "z") { e.preventDefault(); runUndo(); return; }
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === "?") { e.preventDefault(); showKeys(); return; }
+    if (k === "u") { e.preventDefault(); runUndo(); return; }
+    if (two() && (k === "1" || k === "2")) { activeConsole = parseInt(k, 10); render(); return; }
+    const cs = (st.console_state || []).find((c) => c.console === activeConsole) || st.console_state[0];
+    if (!cs) return;
+    const live = byId[cs.live_id];
+    const press = (sel) => { if (tab !== "match") setTab("match"); const b = view.querySelector(sel); if (b) b.click(); };
+    if ((k === "g" || k === "h") && live) {
+      e.preventDefault();
+      openSheet({ matchId: live.id, side: k === "g" ? "home" : "away", type: "goal" });
+    } else if (k === "e" && live) {
+      e.preventDefault();
+      press(`[data-act="end"][data-id="${live.id}"]`);
+    } else if (k === "k" && !live && !cs.finished_id && cs.next_id) {
+      e.preventDefault();
+      press(`[data-act="kickoff"][data-id="${cs.next_id}"]`);
+    }
+  }
+  document.addEventListener("keydown", onKey);
+  const keysBtn = document.getElementById("keys-btn");
+  if (keysBtn) keysBtn.addEventListener("click", showKeys);
+  const siteNavEl = document.getElementById("site-nav");
+  if (siteNavEl) {
+    siteNavEl.innerHTML = HQ.siteNav("/hq");
+    siteNavEl.querySelectorAll('a:not([href="/hq"])').forEach((a) => { a.target = "_blank"; a.rel = "noopener"; });
+  }
 
   // ------------------------------------------------------------------ tabs, PIN, start
   function setTab(t) {
