@@ -6,7 +6,7 @@ Tournament headquarters for 2v2 EA FC couch tournaments. It runs on your laptop;
 |---|---|---|
 | `/hq` | The laptop | Kick off matches, add goals and cards, confirm or correct results, manage teams and the format. Matchday shows the match, the schedule and the standings side by side (with two PS4s: both consoles and the standings). Schedule and Standings also have their own tabs; Standings includes the playoff bracket, filled from the tables as they stand. Needs the PIN. |
 | `/remote` | A phone (optional) | The same controls laid out for a phone. Needs the PIN. |
-| `/screen` | Second screen | Live score, standings and the playoff bracket as it would be now, goal and red-card takeovers, replays. |
+| `/screen` | Second screen | Live score, standings and the playoff bracket as it would be now, goal and red-card takeovers, replays. With two PS4s it shows both matches side by side; `/screen?console=1` and `?console=2` give each PS4 its own TV. |
 | `/highlights` | Everyone's phones | Highlights reel, match timelines, goal clips to download, goal of the tournament vote. |
 | `/reel` | A TV or spare screen | Every goal clip back to back on a loop, with the scorer and the score at that moment. New goals play next as they come in. Starts muted; tap Sound off/on and Full screen. |
 | `/` | Anyone | Start page: what's live now and links to every page. |
@@ -75,7 +75,7 @@ Each file is checked against what the spreadsheet itself calculated (tables, the
 
 ## Two PS4s
 
-Under Settings pick **2 PS4s, two screens** before creating the fixtures. Every match then gets a console and a planned time (Matchday → Schedule), so pairs know "PS4 2 at 18:30"; a pair never plays on both at once and the final is played last, alone. Matchday shows a panel per PS4. Open `/screen?console=1` on the first TV and `/screen?console=2` on the second (both are on the Share tab). The capture agent watches PS4 1; PS4 2 is entered by hand.
+Under Settings pick **2 PS4s** before creating the fixtures. Every match then gets a console and a planned time (Matchday → Schedule), so pairs know "PS4 2 at 18:30"; a pair never plays on both at once and the final is played last, alone. Matchday shows a panel per PS4. With one TV, open `/screen`: both live matches side by side, and every goal and replay from both PS4s (marked PS4 1 or PS4 2). With a TV per PS4, open `/screen?console=1` on the first and `/screen?console=2` on the second. All three are on the Share tab. The capture agent watches PS4 1; PS4 2 is entered by hand.
 
 ## Capture agent (Mac)
 

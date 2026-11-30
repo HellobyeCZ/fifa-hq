@@ -468,7 +468,7 @@
       <section><h2>Settings</h2><div class="stack">
         <label class="field">Tournament name${inp("set-name", 'maxlength="60"', t.name)}</label>
         <div class="field"><span>PS4s playing at the same time</span>
-          <div class="seg">${[1, 2].map((n) => `<label><input type="radio" name="set-consoles" value="${n}" ${String(dv("set-consoles", String(t.consoles))) === String(n) ? "checked" : ""}>${n === 1 ? "1 PS4" : "2 PS4s, two screens"}</label>`).join("")}</div></div>
+          <div class="seg">${[1, 2].map((n) => `<label><input type="radio" name="set-consoles" value="${n}" ${String(dv("set-consoles", String(t.consoles))) === String(n) ? "checked" : ""}>${n === 1 ? "1 PS4" : "2 PS4s"}</label>`).join("")}</div></div>
         <div class="grid2">
           <label class="field">Start time${inp("set-start", 'type="time"', t.start_time || "")}</label>
           <label class="field">Break before the playoffs (min)${inp("set-break", 'type="number" inputmode="numeric" min="0" max="120"', String(t.break_minutes))}</label>
@@ -535,7 +535,8 @@
       <p class="muted">Every device must be on the same Wi-Fi as the laptop.</p>
       ${net.ips.length > 1 ? `<label class="field">Network address<select id="ip-pick">${net.ips.map((i) => `<option ${i === ip ? "selected" : ""}>${esc(i)}</option>`).join("")}</select></label>` : ""}
       <div class="shares">
-      ${two() ? `${item("/screen?console=1", "Big screen, PS4 1", "Live score, standings and replays for the TV of PS4 1.")}
+      ${two() ? `${item("/screen", "Big screen, both PS4s", "One TV for the night: both live matches side by side, every goal and replay.")}
+        ${item("/screen?console=1", "Big screen, PS4 1", "Live score, standings and replays for the TV of PS4 1.")}
         ${item("/screen?console=2", "Big screen, PS4 2", "The same for the TV of PS4 2.")}`
         : item("/screen", "Big screen", "Standings, live score and replays. Open it on the second screen.")}
       ${item("/highlights", "Highlights", "Clips, match timelines and the goal of the tournament vote. For everyone.")}

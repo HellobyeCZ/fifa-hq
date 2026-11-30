@@ -29,6 +29,17 @@
       linear-gradient(90deg, transparent calc(50% - 2px), var(--pitch-chalk) calc(50% - 2px), var(--pitch-chalk) calc(50% + 2px), transparent calc(50% + 2px)),
       radial-gradient(circle at 50% 50%, transparent 7.5rem, var(--pitch-chalk) 7.5rem, var(--pitch-chalk) calc(7.5rem + 4px), transparent calc(7.5rem + 4px)),
       repeating-linear-gradient(90deg, var(--pitch) 0 6rem, var(--pitch-stripe) 6rem 12rem); }
+  /* the overview of both PS4s: two scoreboards side by side */
+  #board.boards { display: grid; grid-template-columns: 1fr 1fr; gap: 1.2rem; margin: 1.2rem 2.4rem 0; }
+  #board.boards > .board { margin: 0; padding: 0.9rem 1.4rem 1rem; min-width: 0; }
+  #board.boards .side .team { font-size: 2.5rem; }
+  #board.boards .side .sub { font-size: 1rem; }
+  #board.boards .score { font-size: 4.6rem; }
+  #board.boards .score .vs { font-size: 2rem; }
+  #board.boards .board-row { gap: 1.2rem; }
+  #board.boards .board-events { gap: 1.2rem; font-size: 1rem; margin-top: 0.6rem; }
+  #board.boards .board-empty { font-size: 2.4rem; }
+  .board-state .ps { font-family: var(--display); font-weight: 900; font-size: 1.4rem; color: var(--text); }
   .board-state { display: flex; align-items: center; gap: 0.9rem; font-size: 1.15rem; min-height: 1.8rem; font-weight: 600; }
   .board-state .chip { font-size: 1rem; }
   .board.pitch .board-state, .board.pitch .side .sub { color: var(--pitch-muted); }
@@ -146,6 +157,7 @@
     html { font-size: 14px; }
     body { overflow: auto; height: auto; min-height: 100vh; }
     .board { margin: 0.8rem; padding: 1rem; }
+    #board.boards { grid-template-columns: 1fr; margin: 0.8rem; }
     .grid { grid-template-columns: 1fr; }
     aside { border-left: 0; border-top: 1px solid var(--line); padding-top: 1rem; }
     #main-panel { padding: 0.4rem 1rem 1rem; }
@@ -177,6 +189,6 @@
   </div>
 
   <script src="/static/js/common.js?v=8"></script>
-  <script src="/static/js/screen.js?v=11"></script>
+  <script src="/static/js/screen.js?v=13"></script>
 </body>
 </html>

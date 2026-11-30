@@ -3,11 +3,15 @@
   const { esc, sideName, sideColor, minute, icon } = HQ;
   const params = new URLSearchParams(location.search);
   const replaysOn = params.get("replays") !== "off";
-  const myConsole = parseInt(params.get("console") || "1", 10);  // /screen?console=2 is the second TV
+  // /screen?console=1 or 2: the TV of that PS4. Plain /screen with two PS4s: the overview of both, for one TV.
+  const pinned = params.get("console");
+  const myConsole = parseInt(pinned || "1", 10);
   // this screen's console: its live / unconfirmed / next match
   const mine = () => (st.console_state || []).find((c) => c.console === myConsole) || { live_id: st.live_id, finished_id: st.finished_id, next_id: st.next_id };
   const two = () => st.tournament.consoles > 1;
-  const onMyConsole = (m) => !two() || (m.console || 1) === myConsole;
+  const overview = () => two() && !pinned;
+  const onMyConsole = (m) => !two() || overview() || (m.console || 1) === myConsole;
+  const psTag = (m) => (overview() && m ? `PS4 ${m.console || 1}` : "");
   const hhmm = (ts) => { if (!ts) return ""; const d = new Date(ts * 1000); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
   let st = null, byId = {}, unlocked = false;
   const queue = [];
@@ -51,6 +55,15 @@
         </div>`;
       return;
     }
+    if (overview()) {  // one scoreboard per PS4, side by side
+      el.className = "boards";
+      el.innerHTML = st.console_state.map((cs) => {
+        const m = byId[cs.live_id] || byId[cs.finished_id] || byId[cs.next_id];
+        if (!m) return `<div class="board"><div class="board-state"><span class="ps">PS4 ${cs.console}</span></div><div class="board-empty">Free</div></div>`;
+        return `<div class="board${m.status !== "scheduled" ? " pitch" : ""}">${boardHtml(m, `PS4 ${cs.console}`)}</div>`;
+      }).join("");
+      return;
+    }
     const cs = mine();
     const m = byId[cs.live_id] || byId[cs.finished_id] || byId[cs.next_id];
     if (!m) {
@@ -58,6 +71,11 @@
       return;
     }
     if (m.status !== "scheduled") el.classList.add("pitch");  // the match being played is the floodlit one
+    el.innerHTML = boardHtml(m, "");
+  }
+
+  // One match on the scoreboard: state, the two pairs and the score, the goals and cards.
+  function boardHtml(m, ps) {
     let state;
     if (m.status === "live") state = `<span class="chip chip-live">Live</span>${m.clock ? `<span class="clock num">${esc(m.clock)}</span>` : ""}`;
     else if (m.status === "finished") state = `<span class="chip">Full time</span>`;
@@ -71,7 +89,7 @@
         <div class="sub">${players(s)}${s.club ? `${players(s) ? ", " : ""}<span class="club">${esc(s.club)}</span>` : ""}</div></div></div>`;
     const evs = (side) => m.events.filter((e) => e.side === side)
       .map((e) => `<li>${icon(e.type)}<span>${esc(e.player || (e.type === "goal" ? "Goal" : "Card"))}</span><span class="muted num">${minute(e)}</span></li>`).join("");
-    el.innerHTML = `<div class="board-state">${state}<span class="muted">${esc(m.label)}</span></div>
+    return `<div class="board-state">${ps ? `<span class="ps">${ps}</span>` : ""}${state}<span class="muted">${esc(m.label)}</span></div>
       <div class="board-row">${sideHtml(m.home, "home")}${center}${sideHtml(m.away, "away")}</div>
       ${played ? `<div class="board-events"><ul>${evs("home")}</ul><ul class="away-ev">${evs("away")}</ul></div>` : ""}`;
   }
@@ -99,8 +117,8 @@
   }
 
   function renderTables(stage) {
-    const live = byId[mine().live_id];
-    const playing = new Set(live ? [live.home.team?.id, live.away.team?.id] : []);
+    const lives = (overview() ? st.console_state : [mine()]).map((cs) => byId[cs.live_id]).filter(Boolean);
+    const playing = new Set(lives.flatMap((m) => [m.home.team?.id, m.away.team?.id]));
     const q = qualifyCount();
     const n = stage.groups.length;
     const cls = n === 1 ? "" : n === 2 ? "g2" : n <= 4 ? "g4" : "g8";
@@ -114,7 +132,7 @@
   // ---------------------------------------------------------- bracket
   // Tables or bracket: fixed by the switch in the top bar (keys T, B, A), or Auto, which swaps them all night:
   // the view of the current stage for 20 s (tables in the groups, the bracket in the knockout), the other for 12 s.
-  const VIEW_KEY = `screen_view_${myConsole}`;
+  const VIEW_KEY = `screen_view_${pinned || "all"}`;
   let viewMode = ["tables", "bracket", "auto"].includes(params.get("view")) ? params.get("view") : (HQ.store.get(VIEW_KEY) || "auto");
   let autoView = null;   // what Auto shows now; null = the current stage's own view
   let rotateTimer = null;
@@ -199,9 +217,9 @@
   }
 
   function renderSide() {
-    const cs = mine();
-    const shown = cs.live_id || cs.finished_id || cs.next_id;
-    const up = (st.timetable_ids || st.upcoming_ids).map((id) => byId[id]).filter((m) => m && m.id !== shown && onMyConsole(m)).slice(0, 4);
+    const boards = overview() ? st.console_state : [mine()];
+    const shown = new Set(boards.map((cs) => cs.live_id || cs.finished_id || cs.next_id));
+    const up = (st.timetable_ids || st.upcoming_ids).map((id) => byId[id]).filter((m) => m && !shown.has(m.id) && onMyConsole(m)).slice(0, 4);
     $("upnext").innerHTML = up.length ? up.map((m) => fixtureLi(m, false)).join("") : `<li class="empty" style="display:block;border:0">Nothing scheduled yet.</li>`;
     const res = st.recent_ids.map((id) => byId[id]).slice(0, 5);
     $("results").innerHTML = res.length ? res.map((m) => fixtureLi(m, true)).join("") : `<li class="empty" style="display:block;border:0">No results yet.</li>`;
@@ -212,7 +230,7 @@
     $("t-name").textContent = t.name;
     document.title = `${t.name}: Big Screen`;
     const busyNow = (st.console_state || []).filter((c) => c.live_id || c.finished_id).length;
-    $("t-progress").textContent = t.exists ? `${two() ? `PS4 ${myConsole}, ` : ""}match ${Math.min(t.played + busyNow, t.total) || 0} of ${t.total}` : "";
+    $("t-progress").textContent = t.exists ? `${two() && !overview() ? `PS4 ${myConsole}, ` : ""}match ${Math.min(t.played + busyNow, t.total) || 0} of ${t.total}` : "";
     renderBoard();
     renderSide();
     renderMain();
@@ -311,9 +329,9 @@
     const side = m[e.side];
     if (e.type === "goal") {
       enqueue({ kind: "goal", color: sideColor(side) === "transparent" ? "#0f3d2e" : sideColor(side), team: sideName(side),
-        line: [e.player, minute(e)].filter(Boolean).join(" "), score: `${m.home_goals}–${m.away_goals}` });
+        line: [[e.player, minute(e)].filter(Boolean).join(" "), psTag(m)].filter(Boolean).join(", "), score: `${m.home_goals}–${m.away_goals}` });
     } else if (e.type === "red") {
-      enqueue({ kind: "banner", card: "var(--red)", title: "Red card", text: [e.player, sideName(side), minute(e)].filter(Boolean).join(", ") });
+      enqueue({ kind: "banner", card: "var(--red)", title: "Red card", text: [e.player, sideName(side), minute(e), psTag(m)].filter(Boolean).join(", ") });
     }
   }
 
@@ -323,11 +341,11 @@
     const m = byId[msg.match_id];
     if (m && !onMyConsole(m)) return;  // the other TV shows its own match's takeovers
     if (msg.type === "event") onEvent(msg);
-    else if (msg.type === "kickoff" && m) enqueue({ kind: "banner", title: "Kick-off", text: `${sideName(m.home)} v ${sideName(m.away)}`, ms: 4500 });
-    else if (msg.type === "fulltime" && m) enqueue({ kind: "banner", title: "Full time", text: `${sideName(m.home)} ${m.home_goals}–${m.away_goals} ${sideName(m.away)}` });
+    else if (msg.type === "kickoff" && m) enqueue({ kind: "banner", title: "Kick-off", text: `${sideName(m.home)} v ${sideName(m.away)}${psTag(m) ? `, ${psTag(m)}` : ""}`, ms: 4500 });
+    else if (msg.type === "fulltime" && m) enqueue({ kind: "banner", title: "Full time", text: `${sideName(m.home)} ${m.home_goals}–${m.away_goals} ${sideName(m.away)}${psTag(m) ? `, ${psTag(m)}` : ""}` });
     else if (msg.type === "clip" && replaysOn && m) {
       const e = m.events.find((x) => x.id === msg.event_id);
-      if (e && e.type === "goal") enqueue({ kind: "replay", url: msg.url, color: sideColor(m[e.side]), text: [e.player, minute(e), sideName(m[e.side])].filter(Boolean).join("  ") });
+      if (e && e.type === "goal") enqueue({ kind: "replay", url: msg.url, color: sideColor(m[e.side]), text: [e.player, minute(e), sideName(m[e.side]), psTag(m)].filter(Boolean).join("  ") });
     }
   }
 
