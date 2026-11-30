@@ -103,6 +103,10 @@ MIGRATIONS = [
     ("teams", "club", "TEXT NOT NULL DEFAULT ''"),  # the EA FC club the pair plays as all tournament
     ("teams", "code", "TEXT NOT NULL DEFAULT ''"),  # the club's 3-letter code in the game's score display (MCI)
     ("matches", "console", "INTEGER"),              # PS4 1 or 2, planned when fixtures are created
+    ("events", "color", "TEXT NOT NULL DEFAULT ''"),          # controller colour of the scorer (app/colours.py)
+    ("events", "footballer", "TEXT NOT NULL DEFAULT ''"),     # the in-game player who scored ("MBAPPE")
+    ("events", "player_source", "TEXT NOT NULL DEFAULT ''"),  # '' typed or picked, 'color' filled from a link
+    ("matches", "colours", "TEXT NOT NULL DEFAULT ''"),       # JSON {"blue": "Kuba"}: colour links for the match
 ]
 
 SETTING_DEFAULTS = {

@@ -155,6 +155,15 @@ table.mini tr.playing td { background: rgba(20, 90, 58, 0.35); }
 /* scorer of each goal, red cards */
 .scorers { margin-top: 0.4rem; }
 .sg-row { display: grid; grid-template-columns: 2.6rem auto minmax(3rem, auto) 1fr auto; gap: 0.5rem; align-items: center; padding: 0.4rem 0; border-bottom: 1px solid var(--line); }
+.sg-who { display: grid; gap: 0.1rem; }
+.sg-meta { display: flex; align-items: center; gap: 0.3rem; color: var(--muted); font-size: 0.85rem; font-weight: 400; flex-wrap: wrap; }
+/* colour links per match: a line per person with the four colours */
+.colours { display: grid; gap: 0.1rem; }
+.colours .cl-row { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; border-bottom: 1px solid var(--line); }
+.colours .cl-name { font-weight: 600; display: flex; gap: 0.5rem; align-items: center; min-width: 0; }
+.colours .cl-name .kit { min-height: 1.4em; }
+.colours .note { color: var(--muted); font-size: 0.85rem; }
+.live-match .colours .cl-row { border-color: rgba(244, 246, 241, 0.18); }
 .sg-min { color: var(--muted); }
 .sg-row .kit { min-height: 1.8em; }
 .sg-team { font-weight: 600; white-space: nowrap; }

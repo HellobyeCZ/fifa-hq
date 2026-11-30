@@ -30,7 +30,7 @@ HQ.Reel = (root, { fullscreen = false } = {}) => {
         score[e.side] += 1;
         if (!e.clip_url) return;
         const side = m[e.side];
-        const who = !e.player ? "Goal" : e.player.toLowerCase() === "own goal" ? "Own goal" : e.player;
+        const who = HQ.scorerLine(e) || "Goal";
         out.push({ url: e.clip_url, color: sideColor(side), who,
           what: [sideName(side), minute(e), `${sideName(m.home, true)} ${score.home}–${score.away} ${sideName(m.away, true)}`, m.label].filter(Boolean).join(" · ") });
       });

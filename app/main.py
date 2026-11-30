@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import archive, config, db, engine, players, scoring, videos
+from . import archive, colours, config, db, engine, players, scoring, videos
 
 CFG = config.load()
 conn = db.connect(config.DB_PATH)
@@ -126,6 +126,15 @@ def _projected(m, side, teams, proj):
     return team_info(teams, engine.project_src(conn, m[f"{side}_src"], proj))
 
 
+def _colour_links(m) -> dict:
+    """The match's colour links; a match not played yet shows the ones pre-filled from the pairs' last match."""
+    if colours.is_set(m):
+        return {"colours": colours.stored(m), "colours_set": True}
+    if m["home_id"] and m["away_id"] and m["status"] in ("scheduled", "live", "finished"):
+        return {"colours": colours.suggest(conn, m), "colours_set": False}
+    return {"colours": {}, "colours_set": False}
+
+
 def match_json(m, teams, events_by_match, kinds, proj=None) -> dict:
     return {
         "id": m["id"], "stage_id": m["stage_id"], "knockout": kinds.get(m["stage_id"]) == "knockout",
@@ -139,6 +148,7 @@ def match_json(m, teams, events_by_match, kinds, proj=None) -> dict:
         "pen_home": m["pen_home"], "pen_away": m["pen_away"], "decided": m["decided"], "note": m["note"],
         "winner": engine.winner_side(m), "started_at": m["started_at"], "ended_at": m["ended_at"],
         "console": m["console"],
+        **_colour_links(m),
         "events": events_by_match.get(m["id"], []),
     }
 
@@ -549,8 +559,32 @@ async def api_start(match_id: int, body: StartIn):
                  "home_goals=0, away_goals=0, clock='' WHERE id=?",
                  (time.time(), body.home_club.strip() or club.get(m["home_id"], ""),
                   body.away_club.strip() or club.get(m["away_id"], ""), match_id))
+    if not colours.is_set(m):  # the colour links pre-filled from the pairs' last match become this match's
+        conn.execute("UPDATE matches SET colours=? WHERE id=?", (json.dumps(colours.suggest(conn, m)), match_id))
     await changed({"type": "kickoff", "match_id": match_id})
     return {"ok": True}
+
+
+class ColoursIn(BaseModel):
+    colours: dict[str, str] = Field(default_factory=dict)
+
+
+@app.put("/api/matches/{match_id}/colours", dependencies=[Depends(require_pin)])
+async def api_set_colours(match_id: int, body: ColoursIn):
+    """Link controller colours to people for one match ({"blue": "Kuba"}); goals with a colour follow."""
+    get_match(match_id)
+    try:
+        links = colours.check_links(body.colours)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    with engine.tx(conn):
+        conn.execute("UPDATE matches SET colours=? WHERE id=?", (json.dumps(links), match_id))
+        colours.fill_scorers(conn, match_id)
+    await changed()
+    return {"ok": True}
+
+
+COLOUR_PATTERN = r"^(|yellow|blue|red|violet)$"
 
 
 class EventIn(BaseModel):
@@ -559,16 +593,21 @@ class EventIn(BaseModel):
     player: str = Field(default="", max_length=40)
     minute: int | None = Field(default=None, ge=0, le=130)
     source: str = Field(default="manual", pattern=r"^(manual|auto)$")
+    color: str | None = Field(default=None, pattern=COLOUR_PATTERN)
+    footballer: str | None = Field(default=None, max_length=40)
 
 
 async def add_event(m, body: EventIn) -> dict:
     if m["status"] not in ("live", "finished"):
         raise HTTPException(409, "Events can only be added to a live or finished match.")
-    eid = conn.execute("INSERT INTO events(match_id, type, side, player, minute, source, created_at) "
-                       "VALUES (?,?,?,?,?,?,?)",
-                       (m["id"], body.type, body.side, body.player.strip(), body.minute, body.source, time.time())).lastrowid
+    eid = conn.execute("INSERT INTO events(match_id, type, side, player, minute, source, created_at, color, footballer) "
+                       "VALUES (?,?,?,?,?,?,?,?,?)",
+                       (m["id"], body.type, body.side, body.player.strip(), body.minute, body.source, time.time(),
+                        body.color or "", (body.footballer or "").strip())).lastrowid
     if body.type == "goal":
         conn.execute(f"UPDATE matches SET {body.side}_goals = {body.side}_goals + 1 WHERE id=?", (m["id"],))
+    if body.color:
+        colours.fill_scorers(conn, m["id"])
     e = conn.execute("SELECT * FROM events WHERE id=?", (eid,)).fetchone()
     await changed({"type": "event", "event": event_json(e), "match_id": m["id"]})
     return {"id": eid}
@@ -583,6 +622,9 @@ class EventPatch(BaseModel):
     player: str | None = Field(default=None, max_length=40)
     minute: int | None = Field(default=None, ge=0, le=130)
     side: str | None = Field(default=None, pattern=r"^(home|away)$")
+    color: str | None = Field(default=None, pattern=COLOUR_PATTERN)
+    footballer: str | None = Field(default=None, max_length=40)
+    footballer_if_empty: str | None = Field(default=None, max_length=40)   # the agent's read: a typed name wins
 
 
 @app.patch("/api/events/{event_id}", dependencies=[Depends(require_pin)])
@@ -594,9 +636,18 @@ async def api_edit_event(event_id: int, body: EventPatch):
         if body.side and body.side != e["side"] and e["type"] == "goal":
             conn.execute(f"UPDATE matches SET {e['side']}_goals = MAX(0, {e['side']}_goals - 1), "
                          f"{body.side}_goals = {body.side}_goals + 1 WHERE id=?", (e["match_id"],))
-        conn.execute("UPDATE events SET player=COALESCE(?, player), minute=?, side=COALESCE(?, side) WHERE id=?",
+        conn.execute("UPDATE events SET player=COALESCE(?, player), minute=?, side=COALESCE(?, side), "
+                     "color=COALESCE(?, color), footballer=COALESCE(?, footballer) WHERE id=?",
                      (body.player.strip() if body.player is not None else None,
-                      body.minute if body.minute is not None else e["minute"], body.side, event_id))
+                      body.minute if body.minute is not None else e["minute"], body.side, body.color,
+                      body.footballer.strip() if body.footballer is not None else None, event_id))
+        if body.player is not None and body.player.strip() != e["player"]:
+            # picked or typed by hand (not just sent back unchanged with a new minute): a link no longer touches it
+            conn.execute("UPDATE events SET player_source='' WHERE id=?", (event_id,))
+        if body.footballer_if_empty:
+            conn.execute("UPDATE events SET footballer=? WHERE id=? AND footballer=''", (body.footballer_if_empty.strip(), event_id))
+        if body.color is not None or (body.side and body.side != e["side"]):
+            colours.fill_scorers(conn, e["match_id"])
         if body.side and body.side != e["side"]:
             engine.resolve(conn)
     await changed()

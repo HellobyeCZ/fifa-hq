@@ -15,7 +15,7 @@
     const votes = st.votes[e.id] || 0;
     return `<div class="clip${withVote && myVote === e.id ? " mine" : ""}" data-ev="${e.id}">
       <video src="${esc(e.clip_url)}" controls playsinline preload="metadata"></video>
-      <div class="cap">${kit(side)}<span>${esc(e.player || "Goal")} ${minute(e)}</span></div>
+      <div class="cap">${kit(side)}<span>${esc(HQ.scorerLine(e) || "Goal")} ${minute(e)}</span></div>
       <div class="sub">${esc(sideName(m.home))} ${m.home_goals}–${m.away_goals} ${esc(sideName(m.away))}, ${esc(m.label)}</div>
       <div class="acts">
         <a class="btn" href="${esc(e.clip_url)}" download>Download</a>
@@ -28,7 +28,7 @@
     const side = (s, cls) => `<div class="s ${cls}">${kit(s)}<div><div class="n">${esc(sideName(s))}</div>${s.club ? `<div class="c">${esc(s.club)}</div>` : ""}</div></div>`;
     const status = m.status === "live" ? `<span class="chip chip-live">Live</span>` : m.status === "finished" ? `<span class="chip">To confirm</span>` : "";
     const tl = m.events.map((e) => {
-      const what = `${icon(e.type)}<span>${esc(e.player || (e.type === "goal" ? "Goal" : "Card"))}</span>`;
+      const what = `${icon(e.type)}<span>${esc(HQ.scorerLine(e) || (e.type === "goal" ? "Goal" : "Card"))}</span>`;
       return `<li><span class="h">${e.side === "home" ? what : ""}</span><span class="min">${minute(e) || "–"}</span><span class="a">${e.side === "away" ? what : ""}</span></li>`;
     }).join("");
     const clips = m.events.filter((e) => e.clip_url);
@@ -43,7 +43,7 @@
 
   function render(force = false) {
     const played = st.matches.filter((m) => ["live", "finished", "confirmed"].includes(m.status));
-    const sig = JSON.stringify(played.map((m) => [m.id, m.status, m.home_goals, m.away_goals, m.pen_home, m.events.map((e) => [e.id, e.player, e.minute, e.clip])]));
+    const sig = JSON.stringify(played.map((m) => [m.id, m.status, m.home_goals, m.away_goals, m.pen_home, m.events.map((e) => [e.id, e.player, e.color, e.footballer, e.minute, e.clip])]));
     document.getElementById("t-name").textContent = `${st.tournament.name} highlights`;
     document.title = `${st.tournament.name}: Highlights`;
     // vote counts update in place so playing videos are not interrupted

@@ -88,7 +88,7 @@
         <div class="team">${esc(sideName(s))}</div>
         <div class="sub">${players(s)}${s.club ? `${players(s) ? ", " : ""}<span class="club">${esc(s.club)}</span>` : ""}</div></div></div>`;
     const evs = (side) => m.events.filter((e) => e.side === side)
-      .map((e) => `<li>${icon(e.type)}<span>${esc(e.player || (e.type === "goal" ? "Goal" : "Card"))}</span><span class="muted num">${minute(e)}</span></li>`).join("");
+      .map((e) => `<li>${icon(e.type)}<span>${esc(HQ.scorerName(e) || (e.type === "goal" ? "Goal" : "Card"))}</span><span class="muted num">${minute(e)}</span></li>`).join("");
     return `<div class="board-state">${ps ? `<span class="ps">${ps}</span>` : ""}${state}<span class="muted">${esc(m.label)}</span></div>
       <div class="board-row">${sideHtml(m.home, "home")}${center}${sideHtml(m.away, "away")}</div>
       ${played ? `<div class="board-events"><ul>${evs("home")}</ul><ul class="away-ev">${evs("away")}</ul></div>` : ""}`;
@@ -339,9 +339,9 @@
     const side = m[e.side];
     if (e.type === "goal") {
       enqueue({ kind: "goal", color: sideColor(side) === "transparent" ? "#0f3d2e" : sideColor(side), team: sideName(side),
-        line: [[e.player, minute(e)].filter(Boolean).join(" "), psTag(m)].filter(Boolean).join(", "), score: `${m.home_goals}–${m.away_goals}` });
+        line: [[HQ.scorerLine(e), minute(e)].filter(Boolean).join(" "), psTag(m)].filter(Boolean).join(", "), score: `${m.home_goals}–${m.away_goals}` });
     } else if (e.type === "red") {
-      enqueue({ kind: "banner", card: "var(--red)", title: "Red card", text: [e.player, sideName(side), minute(e), psTag(m)].filter(Boolean).join(", ") });
+      enqueue({ kind: "banner", card: "var(--red)", title: "Red card", text: [HQ.scorerName(e), sideName(side), minute(e), psTag(m)].filter(Boolean).join(", ") });
     }
   }
 
@@ -355,7 +355,7 @@
     else if (msg.type === "fulltime" && m) enqueue({ kind: "banner", title: "Full time", text: `${sideName(m.home)} ${m.home_goals}–${m.away_goals} ${sideName(m.away)}${psTag(m) ? `, ${psTag(m)}` : ""}` });
     else if (msg.type === "clip" && replaysOn && m) {
       const e = m.events.find((x) => x.id === msg.event_id);
-      if (e && e.type === "goal") enqueue({ kind: "replay", url: msg.url, color: sideColor(m[e.side]), text: [e.player, minute(e), sideName(m[e.side]), psTag(m)].filter(Boolean).join("  ") });
+      if (e && e.type === "goal") enqueue({ kind: "replay", url: msg.url, color: sideColor(m[e.side]), text: [HQ.scorerLine(e), minute(e), sideName(m[e.side]), psTag(m)].filter(Boolean).join("  ") });
     }
   }
 

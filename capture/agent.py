@@ -5,6 +5,8 @@
     .venv/bin/python -m capture.agent --list-devices
 """
 import argparse
+import queue
+import threading
 import shutil
 import subprocess
 import sys
@@ -12,7 +14,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import recorder
+from . import banner, recorder
 from .client import HQClient, HQError
 from .scorebug import ScoreReader
 from .tracker import Goal, ScoreTracker
@@ -73,6 +75,16 @@ def decide(live_match: dict | None, goal: Goal, oldest: bool = False) -> tuple[s
     return "add", None
 
 
+BANNER_FROM, BANNER_TO = 2, 50   # the scorer banner: seconds after the goal (Ligue 1 ~5 s, Premier League ~40 s)
+
+
+@dataclass
+class BannerJob:
+    event_id: int
+    goal_time: float
+    minute: int | None
+
+
 @dataclass
 class ClipJob:
     goal: Goal
@@ -95,6 +107,10 @@ class Agent:
         self.no_fixture = set()
         self.fixed = cfg.get("match_id")   # an uploaded recording of one match: no kick-off, starts at 0-0
         self.jobs: list[ClipJob] = []
+        self.banner_jobs: list[BannerJob] = []      # waiting for the video to reach goal + 50 s
+        self._banners: queue.Queue = queue.Queue()  # handed to the reader thread (OCR takes seconds)
+        self._reading: list[BannerJob] = []         # being read now: their video must not be pruned
+        self._reader: threading.Thread | None = None
         self.clip_count = 0
 
     def poll(self, force=False):
@@ -186,14 +202,18 @@ class Agent:
                  f"{' (already logged by hand)' if action == 'attach' else ''}")
         self.jobs.append(ClipJob(goal, event_id, self.match_id, goal.goal_time - self.cfg["before"],
                                  goal.goal_time + self.cfg["after"]))
+        self.banner_jobs.append(BannerJob(event_id, goal.goal_time, goal.minute))
 
     def run_jobs(self, t: float, final=False) -> None:
-        if not self.jobs:
+        if not self.jobs and not self.banner_jobs:
+            if final:
+                self.wait_for_banners()   # reads still running in the reader thread
             if int(t) % 30 == 0:
                 self._prune(t)
             return
         segs = recorder.read_segment_list(self.seg_dir / "segs.csv")
         written_to = segs[-1][2] if segs else 0.0
+        self._run_banner_jobs(segs, written_to, final)
         for job in list(self.jobs):
             if not final and written_to < job.end:
                 continue
@@ -210,10 +230,48 @@ class Agent:
             except (RuntimeError, HQError, OSError) as e:
                 self.log(f"clip for {g.home}-{g.away} failed: {e}")
 
+    def _run_banner_jobs(self, segs, written_to: float, final: bool) -> None:
+        """Hand each goal whose banner window is buffered to the reader thread, so the frame loop keeps reading
+        the capture card meanwhile. At the end of a file, wait for every read."""
+        for job in list(self.banner_jobs):
+            if not final and written_to < job.goal_time + BANNER_TO:
+                continue
+            self.banner_jobs.remove(job)
+            self._reading.append(job)
+            if self._reader is None:
+                self._reader = threading.Thread(target=self._read_banners, daemon=True)
+                self._reader.start()
+            self._banners.put((job, segs))
+        if final:
+            self.wait_for_banners()
+
+    def wait_for_banners(self) -> None:
+        """Block until every banner handed to the reader thread is read."""
+        self._banners.join()
+
+    def _read_banners(self) -> None:
+        while True:
+            job, segs = self._banners.get()
+            try:
+                name = banner.read(self.seg_dir, segs, job.goal_time + BANNER_FROM, job.goal_time + BANNER_TO, job.minute)
+                if name:
+                    self.client.set_footballer(job.event_id, name)
+                    self.log(f"scorer banner: {name} (goal at {fmt(job.goal_time)})")
+                else:
+                    self.log(f"no scorer banner read for the goal at {fmt(job.goal_time)}")
+            except Exception as e:  # never let the reader thread die
+                self.log(f"scorer banner for the goal at {fmt(job.goal_time)} failed: {e}")
+            finally:
+                self._reading.remove(job)
+                self._banners.task_done()
+
     def _prune(self, t: float) -> None:
         keep_after = t - self.cfg["buffer_minutes"] * 60
         if self.jobs:
             keep_after = min(keep_after, min(j.start for j in self.jobs))
+        pending = self.banner_jobs + list(self._reading)
+        if pending:
+            keep_after = min(keep_after, min(j.goal_time + BANNER_FROM for j in pending))
         recorder.prune(self.seg_dir, recorder.read_segment_list(self.seg_dir / "segs.csv"), keep_after)
 
 

@@ -76,7 +76,7 @@ def apply_tally(conn, match_id: int, goals: dict[str, dict[str, int]] | None, re
                     todo.append(e)
             todo.sort(key=lambda e: (e["player"] != "", e["created_at"], e["id"]))  # 2. unnamed first, then the rest
             for e in todo:
-                conn.execute("UPDATE events SET player=? WHERE id=?", (left.pop(0), e["id"]))
+                conn.execute("UPDATE events SET player=?, player_source='' WHERE id=?", (left.pop(0), e["id"]))
             for player in left:  # 3. goals the events don't cover (result typed in afterwards)
                 conn.execute("INSERT INTO events(match_id, type, side, player, minute, status, source, created_at) "
                              "VALUES (?, 'goal', ?, ?, NULL, ?, 'manual', ?)", (match_id, side, player, status, now))

@@ -212,6 +212,11 @@ class _Fake(BaseHTTPRequestHandler):
         _Fake.calls.append(("GET", self.path, self.headers.get("X-PIN"), None))
         self._send(200, {"id": 3} if self.path.startswith("/api/live") else None)
 
+    def do_PATCH(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        _Fake.calls.append(("PATCH", self.path, self.headers.get("X-PIN"), body))
+        self._send(200, {"ok": True})
+
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         _Fake.calls.append(("POST", self.path, self.headers.get("X-PIN"), body))
@@ -448,6 +453,83 @@ TESTS = [test_score_shown_before_the_celebration, test_near_miss_replay_before_a
          test_tracker_fallback_goal_time_without_gap, test_tracker_reset, test_tracker_two_goals,
          test_segment_list_and_pick, test_pick_segments_clamps, test_ffmpeg_command_shapes, test_decide,
          test_agent_does_not_double_manual_goal, test_client]
+
+def test_client_set_footballer():
+    srv = HTTPServer(("127.0.0.1", 0), _Fake)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        HQClient(f"http://127.0.0.1:{srv.server_port}", "1234").set_footballer(7, "MBAPPE")
+        assert _Fake.calls[-1] == ("PATCH", "/api/events/7", "1234", {"footballer_if_empty": "MBAPPE"})  # typed names win
+    finally:
+        srv.shutdown()
+
+
+def test_banner_job_runs_after_the_window():
+    """The scorer banner is read once the buffered video reaches 50 s after the goal (or when a file ends)."""
+    from capture import banner
+    from capture.agent import BannerJob
+
+    class HQ:
+        sent = []
+
+        def set_footballer(self, event_id, name):
+            self.sent.append((event_id, name))
+
+    seg_dir = Path(tempfile.mkdtemp())
+    (seg_dir / "segs.csv").write_text("seg_000000.ts,0.0,140.0\n")
+    windows = []
+    real = banner.read
+    banner.read = lambda d, segs, start, end, minute: windows.append((start, end, minute)) or "MBAPPE"
+    try:
+        hq = HQ()
+        agent = Agent(hq, {"hold_seconds": 3, "before": 15, "after": 8, "buffer_minutes": 5}, seg_dir,
+                      Path(tempfile.mkdtemp()), log=lambda *a: None)
+        agent.banner_jobs.append(BannerJob(5, 80.0, 20))
+        agent.run_jobs(140)
+        agent.wait_for_banners()
+        assert hq.sent == [(5, "MBAPPE")] and windows == [(82.0, 130.0, 20)]
+        agent.banner_jobs.append(BannerJob(6, 95.0, 30))
+        agent.run_jobs(140)
+        agent.wait_for_banners()
+        assert hq.sent == [(5, "MBAPPE")]  # the video doesn't reach 145 s yet
+        agent.run_jobs(140, final=True)
+        assert hq.sent == [(5, "MBAPPE"), (6, "MBAPPE")] and not agent.banner_jobs
+    finally:
+        banner.read = real
+
+
+def test_banner_reading_does_not_block_the_frame_loop():
+    """Reading the banner takes seconds of OCR: it runs beside the frame loop, which must keep reading the
+    capture card (ffmpeg blocks when the pipe isn't read)."""
+    import time as _t
+    from capture import banner
+    from capture.agent import BannerJob
+
+    class HQ:
+        sent = []
+
+        def set_footballer(self, event_id, name):
+            self.sent.append((event_id, name))
+
+    seg_dir = Path(tempfile.mkdtemp())
+    (seg_dir / "segs.csv").write_text("seg_000000.ts,0.0,140.0\n")
+    real = banner.read
+    banner.read = lambda *a: _t.sleep(0.6) or "MBAPPE"
+    try:
+        hq = HQ()
+        agent = Agent(hq, {"hold_seconds": 3, "before": 15, "after": 8, "buffer_minutes": 5}, seg_dir,
+                      Path(tempfile.mkdtemp()), log=lambda *a: None)
+        agent.banner_jobs.append(BannerJob(9, 80.0, 20))
+        t0 = _t.monotonic()
+        agent.run_jobs(140)
+        assert _t.monotonic() - t0 < 0.3, "the frame loop waited for the banner read"
+        agent.run_jobs(140, final=True)   # the end of a file waits for the reads in progress
+        assert hq.sent == [(9, "MBAPPE")]
+    finally:
+        banner.read = real
+
+
+TESTS += [test_client_set_footballer, test_banner_job_runs_after_the_window, test_banner_reading_does_not_block_the_frame_loop]
 
 if __name__ == "__main__":
     for t in TESTS:

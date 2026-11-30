@@ -58,7 +58,7 @@
     if (!m.events.length) return `<p class="muted">No events yet.</p>`;
     return `<ul class="events">${m.events.map((e) => `<li>
         <span class="m">${minute(e)}</span>${icon(e.type)}
-        <span class="who">${esc(e.player || (e.type === "goal" ? "Goal" : "Card"))}<small>${esc(sideName(m[e.side], true))}${e.source === "auto" ? ", auto" : ""}</small></span>
+        <span class="who">${esc(HQ.scorerLine(e) || (e.type === "goal" ? "Goal" : "Card"))}<small>${esc(sideName(m[e.side], true))}${e.source === "auto" ? ", auto" : ""}</small></span>
         <span class="acts"><button class="btn btn-quiet" data-act="edit-ev" data-id="${e.id}" data-match="${m.id}">Edit</button>
         <button class="btn btn-quiet" data-act="del-ev" data-id="${e.id}" aria-label="Delete">Delete</button></span></li>`).join("")}</ul>`;
   }
@@ -118,7 +118,9 @@
           aria-pressed="${on}">${esc(p === OWN ? "Own goal" : p)}</button>`;
       }).join("");
       return `<div class="sg-row"><span class="sg-min num">${minute(e) || "–"}</span>${kit(s)}
-        <span class="sg-team">${esc(sideName(s, true))}</span><div class="sg-opts">${opts}</div>
+        <span class="sg-who"><span class="sg-team">${esc(sideName(s, true))}</span>
+          <span class="sg-meta">${colourDots(`data-act="ev-colour" data-id="${e.id}"`, (c) => e.color === c, true)}${e.footballer ? `<span>as ${esc(HQ.titleCase(e.footballer))}</span>` : ""}</span></span>
+        <div class="sg-opts">${opts}</div>
         ${e.clip_url ? `<a class="btn btn-quiet sg-clip" href="${esc(e.clip_url)}" target="_blank" rel="noopener">Clip</a>` : ""}</div>`;
     }).join("");
     const named = goals.filter((e) => e.player).length;
@@ -126,6 +128,26 @@
       ${goals.length ? `<p class="muted">${named} of ${goals.length} goal${goals.length === 1 ? "" : "s"} named. Tap the scorer of each goal.</p>${rows}` : `<p class="muted">No goals.</p>`}
       ${missing > 0 ? `<p class="muted">${missing} goal${missing === 1 ? " isn't" : "s aren't"} logged yet; ${missing === 1 ? "it appears" : "they appear"} here once the result is confirmed.</p>` : ""}
       ${redsForm(m)}</div>`;
+  }
+
+  // Four colour dots (one per controller colour); `attrs` go on every dot, `on(c)` says which is picked.
+  function colourDots(attrs, on, small = false) {
+    return `<span class="cdots${small ? " small" : ""}">${HQ.PALETTE.map((c) => `<button type="button" class="cdot ${c}" ${attrs} data-colour="${c}"
+      aria-pressed="${on(c)}" aria-label="${HQ.colourName(c)}" title="${HQ.colourName(c)}"></button>`).join("")}</span>`;
+  }
+
+  // Who holds which controller colour in this match: a line per person, four dots each.
+  function coloursRow(m) {
+    if (!m.home.team || !m.away.team) return "";
+    const holder = (c) => (m.colours || {})[c] || "";
+    const people = ["home", "away"].flatMap((side) => (m[side].team.players || []).map((p) => ({ side, p })));
+    if (!people.length) return "";
+    const suggested = !m.colours_set && Object.keys(m.colours || {}).length;
+    return `<section class="colours"><h3>Colours</h3>
+      ${suggested ? `<p class="note">From their last match. Tap to change.</p>` : ""}
+      ${people.map(({ side, p }) => `<div class="cl-row"><span class="cl-name">${kit(m[side])}<span>${esc(p)}</span></span>
+        ${colourDots(`data-act="link-colour" data-id="${m.id}" data-player="${esc(p)}"`, (c) => same(holder(c), p))}</div>`).join("")}
+    </section>`;
   }
 
   // Red cards are counted per player, like the old "biggest sinner" sheet.
@@ -263,6 +285,7 @@
     </section>
     <section>
       <h3>Events</h3>${eventsList(m)}
+      ${coloursRow(m)}
       <details><summary>Fix the score without adding an event</summary>
         <div class="stack"><div class="score-in">
           <label class="field">${esc(sideName(m.home))}${inp(`fix${m.id}h`, 'type="number" inputmode="numeric" min="0" max="99" class="num-in"', String(m.home_goals))}</label>
@@ -280,6 +303,7 @@
       <h3>Confirm the result</h3>
       ${resultForm(m, `cf${m.id}`, "Confirm result")}
       <h3>Scorers</h3>${scorersForm(m)}
+      ${coloursRow(m)}
       <h3>Events</h3>${eventsList(m)}
       ${videoBlock(m)}
       <button class="btn btn-quiet" style="margin-top:.6rem" data-act="resume" data-id="${m.id}">Back to live</button>
@@ -298,6 +322,7 @@
       <details style="margin-top:.6rem"><summary>Enter the result without live tracking</summary>${resultForm(m, `q${m.id}`, "Save result")}</details>
       ${videoBlock(m)}
     </section>
+    ${coloursRow(m)}
     ${afterThis(m.console, [m], "After this")}`;
   }
 
@@ -683,7 +708,8 @@
         }
         if (await act(() => api(`/api/events/${id}`, { method: "DELETE" }))) {
           done(`${what} deleted`, { msg: `${what} restored`, fn: () => api(`/api/matches/${mm.id}/events`, { method: "POST",
-            body: { type: ev.type, side: ev.side, player: ev.player || "", minute: ev.minute, source: ev.source } }) });
+            body: { type: ev.type, side: ev.side, player: ev.player_source === "color" ? "" : ev.player || "", minute: ev.minute,
+              source: ev.source, color: ev.color || "", footballer: ev.footballer || "" } }) });
         }
         break;
       }
@@ -716,10 +742,34 @@
       case "pick": {
         const player = b.dataset.player;
         const ev = st.matches.flatMap((x) => x.events).find((x) => x.id === id);
-        const prev = ev ? ev.player || "" : "";
+        const back = ev && ev.player_source === "color" ? { player: "", color: ev.color } : { player: ev ? ev.player || "" : "" };
         if (await act(() => api(`/api/events/${id}`, { method: "PATCH", body: { player } }))) {
           done(player ? `Scorer: ${player === OWN ? "own goal" : player}` : "Scorer cleared",
-            { msg: "Scorer changed back", fn: () => api(`/api/events/${id}`, { method: "PATCH", body: { player: prev } }) });
+            { msg: "Scorer changed back", fn: () => api(`/api/events/${id}`, { method: "PATCH", body: back }) });
+        }
+        break;
+      }
+      case "ev-colour": {
+        const ev = st.matches.flatMap((x) => x.events).find((x) => x.id === id);
+        const prev = ev ? ev.color || "" : "";
+        const color = prev === b.dataset.colour ? "" : b.dataset.colour;
+        if (await act(() => api(`/api/events/${id}`, { method: "PATCH", body: { color } }))) {
+          done(color ? `Goal by ${HQ.colourName(color)}` : "Colour cleared",
+            { msg: "Colour changed back", fn: () => api(`/api/events/${id}`, { method: "PATCH", body: { color: prev } }) });
+        }
+        break;
+      }
+      case "link-colour": {
+        const prev = { ...(m.colours || {}) };
+        const next = { ...prev }, c = b.dataset.colour, p = b.dataset.player;
+        if (same(next[c], p)) delete next[c];            // tapping a person's own colour unlinks it
+        else {
+          for (const k of Object.keys(next)) if (same(next[k], p)) delete next[k];  // one colour per person
+          next[c] = p;                                      // whoever had this colour loses it
+        }
+        if (await act(() => api(`/api/matches/${id}/colours`, { method: "PUT", body: { colours: next } }))) {
+          done(same(next[c], p) ? `${HQ.colourName(c)} is ${p}` : `${HQ.colourName(c)} unlinked`,
+            { msg: "Colours changed back", fn: () => api(`/api/matches/${id}/colours`, { method: "PUT", body: { colours: prev } }) });
         }
         break;
       }
@@ -818,6 +868,7 @@
     sform.querySelectorAll('input[name=type]').forEach((r) => { r.checked = r.value === type; r.disabled = !!ctx.event && r.value !== type; });
     sform.player.value = ctx.event ? ctx.event.player : "";
     sform.minute.value = ctx.event && ctx.event.minute !== null ? ctx.event.minute : "";
+    sform.footballer.value = ctx.event ? HQ.titleCase(ctx.event.footballer || "") : "";
     sheetPlayers();
     sheet.showModal();
   }
@@ -859,10 +910,10 @@
     const type = sform.querySelector("input[name=type]:checked").value;
     const minuteVal = intOrNull(sform.minute.value);
     if (sheetCtx.event) {
-      await act(() => api(`/api/events/${sheetCtx.event.id}`, { method: "PATCH", body: { player: sform.player.value, minute: minuteVal, side } }), "Event updated");
+      await act(() => api(`/api/events/${sheetCtx.event.id}`, { method: "PATCH", body: { player: sform.player.value, minute: minuteVal, side, footballer: sform.footballer.value } }), "Event updated");
     } else {
       const m = byId[sheetCtx.matchId];
-      const r = await act(() => api(`/api/matches/${sheetCtx.matchId}/events`, { method: "POST", body: { type, side, player: sform.player.value, minute: minuteVal } }));
+      const r = await act(() => api(`/api/matches/${sheetCtx.matchId}/events`, { method: "POST", body: { type, side, player: sform.player.value, minute: minuteVal, footballer: sform.footballer.value } }));
       if (r && r.id) {
         const what = type === "goal" ? "Goal" : type === "red" ? "Red card" : "Yellow card";
         done(`${what} for ${sideName(m[side], true)}${sform.player.value ? `: ${sform.player.value === OWN ? "own goal" : sform.player.value}` : ""}`,

@@ -12,7 +12,9 @@
 - [x] Start live tracking automatically when it sees a match start (score display at 00:00 with two known clubs → kick off that fixture on `/hq`).
 - [x] Upload a recorded match video on `/hq` as an alternative to the live capture card; the agent processes it the same way.
 - [x] Any league's display: two stacked rows or one row "CODE score [logo] score CODE" (Premier League), worked out from where the codes sit.
-- [ ] Name scorers and read cards with a vision AI model (tier 2).
+- [x] Scorer by colour, part 1: colours on goals, colour links per match on `/hq`, the footballer read from the game's scorer banner (Ligue 1 and Premier League displays; the friendly display has no banner).
+- [ ] Scorer by colour, part 2: detect the scorer's colour from the picture. Needs a 1080p 2v2 recording from the capture card, with the player indicator showing names and the mini-map at full strength (on the 720p test the ball was too blurred to tell who shot).
+- [ ] Shots and big chances, cards, possession and formation from the picture.
 
 ## Test footage (`_testFootage/`, 640x360)
 - EA Sports FC 24 - PS4 Slim gameplay.mp4: Barcelona v Real Madrid, LaLiga display, 2–3, works (5/5 goals, automatic kick-off).

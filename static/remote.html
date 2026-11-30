@@ -6,8 +6,8 @@
 <meta name="theme-color" content="#0b1222">
 <title>Phone control</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="/static/css/base.css?v=8">
-<link rel="stylesheet" href="/static/css/hq.css?v=7">
+<link rel="stylesheet" href="/static/css/base.css?v=9">
+<link rel="stylesheet" href="/static/css/hq.css?v=8">
 <style>
   /* Phone layout: one column, tabs at the bottom within thumb reach. */
   body { padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
@@ -54,6 +54,9 @@
       <label class="field">Minute (optional)
         <input name="minute" type="number" inputmode="numeric" min="0" max="130">
       </label>
+      <label class="field" id="sheet-fb">Footballer (optional)
+        <input name="footballer" maxlength="40" autocomplete="off" placeholder="As the game named them">
+      </label>
       <datalist id="players"></datalist>
       <div class="grid2">
         <button class="btn btn-primary" value="save" id="sheet-save">Save</button>
@@ -71,7 +74,7 @@
     </form>
   </div>
 
-  <script src="/static/js/common.js?v=8"></script>
-  <script src="/static/js/hq.js?v=17"></script>
+  <script src="/static/js/common.js?v=9"></script>
+  <script src="/static/js/hq.js?v=19"></script>
 </body>
 </html>

@@ -49,5 +49,9 @@ class HQClient:
         body = {"type": "goal", "side": side, "minute": minute, "source": "auto"}
         return self._call("POST", f"/api/live/events?console={self.console}", body)["id"]
 
+    def set_footballer(self, event_id: int, name: str) -> None:
+        """The in-game player who scored ("MBAPPE"), read from the game's banner; kept only if none was typed."""
+        self._call("PATCH", f"/api/events/{event_id}", {"footballer_if_empty": name})   # a typed name wins
+
     def attach_clip(self, event_id: int, file: str) -> None:
         self._call("POST", f"/api/events/{event_id}/clip", {"file": file})

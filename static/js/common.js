@@ -121,6 +121,15 @@ const HQ = (() => {
     return h ? `${h} h${m ? ` ${m} min` : ""}` : `${m} min`;
   }
 
+  // Controller colours (app/colours.py): a goal can carry the scorer's colour; a match links colours to people.
+  const PALETTE = ["yellow", "blue", "red", "violet"];
+  const colourName = (c) => (c ? c[0].toUpperCase() + c.slice(1) : "");
+  const titleCase = (s) => s.toLowerCase().replace(/(^|[\s.\-'])([a-z])/g, (m, a, b) => a + b.toUpperCase());
+  // Who scored: the person, else the controller colour ("Blue"), else "".
+  const scorerName = (e) => (e.player ? (e.player.toLowerCase() === "own goal" ? "Own goal" : e.player) : colourName(e.color));
+  // With the footballer the game named: "Kuba, as Mbappe".
+  const scorerLine = (e) => [scorerName(e), e.footballer ? `as ${titleCase(e.footballer)}` : ""].filter(Boolean).join(", ");
+
   const clock = (ts) => { const d = new Date(ts * 1000); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 
   // The knockout as a pyramid: the first round on the left, the final on the right, each tie level with the
@@ -176,7 +185,7 @@ const HQ = (() => {
   }
 
   return {
-    bracket, clock,
+    bracket, clock, PALETTE, colourName, scorerName, scorerLine, titleCase,
     api, live, esc, toast, ask, siteNav, index, store, sideName, playersLine, sideColor, minute, icon, scoreText, formatDuration,
     getPin: () => pin,
     setPin: (p) => { pin = p; p ? store.set("hq_pin", p) : store.del("hq_pin"); },

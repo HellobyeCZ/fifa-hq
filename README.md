@@ -44,6 +44,7 @@ During each match:
 - Tap **Goal** for the team that scored. Player and minute are optional. **Card** adds a yellow or red card.
 - **End match**, check the score and **Confirm result**. Pick how it was decided: **Normal time**, **Extra time** (golden goal) or **Penalties** (enter the shoot-out score). A knockout draw always needs penalties.
 - **House rule:** a group or league match level at full time goes to extra time, then penalties. The winner gets 2 points, the loser 1. Turn it off under Settings to allow plain draws (1 point each).
+- **Colours:** each of you holds a controller with a colour (yellow, blue, red, violet). Under Colours, tap each person's colour for the match (pre-filled from their last match). A goal tagged with a colour (the dots on its row) is then named after that person, or shows the colour ("Blue") until it's linked. When the game shows its scorer banner (Ligue 1, Premier League), the capture agent adds the footballer: "Kuba, as Mbappe". A scorer you tap by hand always wins.
 - **Scorers:** every goal has its own row (minute, team, clip): tap who scored it, or "Own goal". That name shows on `/highlights`, the replays and the reel. A result typed in without live tracking gets one row per goal when you confirm it. Red cards are counted per player under "Red cards". After a result the Matchday tab asks "Who scored?" until every goal is named (or you skip).
 - **Note:** an optional line on any match ("golden goal", "adam own goal"). Shown in Fixtures, on `/highlights` and in the archive.
 - **Undo:** kick-off, a goal or card, End match, Confirm result, naming a scorer and deleting an event each show a message with **Undo** for a few seconds (or press U, or Cmd+Z, on the laptop). Taking back a confirmed result works until the next match that depends on it has started.
@@ -136,6 +137,8 @@ Plays hundreds of simulated tournaments (every format, 2 to 20 teams) through to
 .venv/bin/python -m tests.test_consoles
 .venv/bin/python -m tests.test_undo
 .venv/bin/python -m tests.test_bracket
+.venv/bin/python -m tests.test_colours
+.venv/bin/python -m tests.test_banner
 ```
 
 A whole test night through the running app (replaces the current tournament; the archive is untouched): 8 pairs, 2 groups, everyone to the quarter-finals, 2 PS4s from 17:00, the recordings in `_testFootage/` played through the capture agent on PS4 1 and every other match simulated:
