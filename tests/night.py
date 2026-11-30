@@ -209,11 +209,15 @@ while True:
         played += 1
 
 # ------------------------------------------------------------------ the 17:00 timetable
+# the plan starts at "now" once 17:00 has passed: move the whole night so its first match is at 17:00 today
+lt = time.localtime()
+five = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 17, 0, 0, 0, 0, -1))
+shift = five - min(p[0] for p in plan.values())
 st = state()
 for m in st["matches"]:
     if m["status"] != "confirmed":
         continue
-    start, end, _ = plan[m["id"]]
+    start, end = plan[m["id"]][0] + shift, plan[m["id"]][1] + shift
     t0 = start + rnd.randint(20, 120)
     t1 = end - rnd.randint(30, 150)
     db.execute("UPDATE matches SET started_at=?, ended_at=? WHERE id=?", (t0, t1, m["id"]))

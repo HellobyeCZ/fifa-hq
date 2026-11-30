@@ -248,12 +248,22 @@
   const MAX_AGE = { goal: 45000, banner: 45000, replay: 180000 };
   let current = null;  // { node, finish }
 
+  const stale = (item) => Date.now() - item.at > (MAX_AGE[item.kind] || 45000);
+  // Keep the queue honest: drop what has gone stale; past 4 waiting drop the kick-off and full-time banners,
+  // past 10 the oldest goals too (replays stay: they are the best bit).
+  function prune() {
+    for (let i = queue.length - 1; i >= 0; i--) if (stale(queue[i])) queue.splice(i, 1);
+    for (let i = queue.length - 1; i >= 0 && queue.length > 4; i--) if (queue[i].kind === "banner") queue.splice(i, 1);
+    while (queue.length > 10) {
+      const i = queue.findIndex((q) => q.kind !== "replay");
+      queue.splice(i === -1 ? 0 : i, 1);
+    }
+  }
+
   function enqueue(item) {
     item.at = Date.now();
     queue.push(item);
-    if (queue.length > 4) {
-      for (let i = queue.length - 1; i >= 0; i--) if (queue[i].kind === "banner" && queue.length > 4) queue.splice(i, 1);
-    }
+    prune();
     updateSkip();
     if (!showing) next();
   }
@@ -280,8 +290,8 @@
   }
 
   function next() {
-    let item = queue.shift();
-    while (item && Date.now() - item.at > (MAX_AGE[item.kind] || 45000)) item = queue.shift();
+    prune();
+    const item = queue.shift();
     current = null;
     if (!item) { showing = false; updateSkip(); return; }
     showing = true;
@@ -358,4 +368,5 @@
 
   HQ.live(onMessage, (on) => $("conn").classList.toggle("on", on));
   setInterval(() => refresh().catch(() => {}), 30000);
+  setInterval(() => { if (showing) { prune(); updateSkip(); } }, 5000);  // the "more" count drops as items go stale
 })();
