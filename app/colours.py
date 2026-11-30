@@ -6,7 +6,7 @@ picked names, "color" for names filled in from a link).
 """
 import json
 
-PALETTE = ("yellow", "blue", "red", "violet")
+PALETTE = ("red", "blue", "violet", "yellow")
 OWN_GOAL = "own goal"
 
 

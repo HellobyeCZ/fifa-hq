@@ -81,7 +81,38 @@ def test_memory_at_level_scores():
     assert (r.home, r.away) == (None, 1)
 
 
-TESTS = [test_memory_at_level_scores, test_stacked_league_style, test_one_row_premier_league_style, test_where_to_blank_the_logo,
+# Ligue 1 display with full names instead of codes ("PARIS SG 1 [logo] 1 PARIS SG"), from the 2v2 final
+# (_testFootage, 1280x720), crop 0.44 x 0.18, 760 x 256 px: the normal read merges score + logo + score ("101"),
+# the inverted read separates them.
+LIGUE1 = {
+    "first@160": [[0.131, 0.42, 0.119, 0.16, "18:39"], [0.331, 0.429, 0.129, 0.127, "PARIS SG"], [0.655, 0.422, 0.037, 0.141, "0"], [0.752, 0.423, 0.128, 0.139, "PARIS SG"]],
+    "second@160": [[0.132, 0.421, 0.119, 0.165, "18:39"], [0.331, 0.429, 0.127, 0.127, "PARIS SG"], [0.521, 0.43, 0.032, 0.125, "0"], [0.658, 0.43, 0.034, 0.125, "0"], [0.752, 0.428, 0.127, 0.129, "PARIS SG"]],
+    "first@212": [[0.132, 0.422, 0.119, 0.157, "24:17"], [0.331, 0.428, 0.127, 0.127, "PARIS SG"], [0.513, 0.352, 0.184, 0.281, "101"], [0.752, 0.427, 0.127, 0.13, "PARIS SG"]],
+    "second@212": [[0.129, 0.42, 0.122, 0.16, "24:17"], [0.331, 0.428, 0.127, 0.128, "PARIS SG"], [0.521, 0.422, 0.037, 0.141, "1"], [0.658, 0.422, 0.034, 0.141, "1"], [0.75, 0.427, 0.13, 0.13, "PARIS SG"]],
+    "first@1086": [[0.118, 0.421, 0.145, 0.158, "111:16"], [0.331, 0.428, 0.127, 0.128, "PARIS SG"], [0.511, 0.344, 0.187, 0.289, "2 0 5"], [0.752, 0.428, 0.127, 0.128, "PARIS SG"]],
+    "second@1086": [[0.118, 0.421, 0.145, 0.166, "111:16"], [0.331, 0.429, 0.127, 0.127, "PARIS SG"], [0.511, 0.367, 0.139, 0.242, "2 0"], [0.658, 0.43, 0.034, 0.141, "5"], [0.75, 0.427, 0.13, 0.131, "PARIS SG"]],
+    "ads@757": [[0.0, 0.398, 0.271, 0.125, "ATAR AIRWEYS"], [0.267, 0.383, 0.654, 0.185, "OATASSAIRWAYS OATAR AIRWAYS"]],
+}
+
+
+def test_full_names_one_row():
+    """Ligue 1 shows "PARIS SG" instead of a code: the names say one row, left = home."""
+    rd = ScoreReader()
+    r = rd.read(LIGUE1["first@212"], LIGUE1["second@212"])
+    assert (r.clock, r.home_code, r.away_code) == ("24:17", "PARIS SG", "PARIS SG"), r
+    assert rd.layout.kind == "row" and (r.home, r.away) == (1, 1), (r.home, r.away)
+    r = rd.read(LIGUE1["first@160"], LIGUE1["second@160"])
+    assert (r.home, r.away) == (0, 0)
+    r = rd.read(LIGUE1["first@1086"], LIGUE1["second@1086"])
+    assert r.clock == "111:16" and r.away == 5          # "2 0" (score + logo) stays unread: the tracker knows it
+
+
+def test_ad_boards_are_not_full_names():
+    r = ScoreReader().read(LIGUE1["ads@757"])
+    assert (r.home_code, r.away_code) == (None, None) and not r.visible
+
+
+TESTS = [test_full_names_one_row, test_ad_boards_are_not_full_names, test_memory_at_level_scores, test_stacked_league_style, test_one_row_premier_league_style, test_where_to_blank_the_logo,
          test_friendly_zeros_from_the_inverted_read, test_layout_memory_places_a_lone_digit, test_nothing_on_screen,
          test_ads_are_not_codes]
 

@@ -432,7 +432,7 @@ class TeamIn(BaseModel):
     player2: str = Field(default="", max_length=30)
     color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
     club: str | None = Field(default=None, max_length=40)
-    code: str | None = Field(default=None, max_length=5)   # the club's code in the game's score display
+    code: str | None = Field(default=None, max_length=12)  # the club as the score display shows it: "MCI", or "PARIS SG"
 
 
 def short_code(name: str, p1: str = "", p2: str = "", taken: set | None = None) -> str:

@@ -34,7 +34,7 @@ A test on a real 2v2 recording (EA FC24 2v2 final, 720p) showed: the score displ
 
 ## Decisions
 
-- **Palette:** yellow, blue, red, violet (the four markers seen in the recording), in that order everywhere.
+- **Palette:** red, blue, violet, yellow (the four markers seen in the recording), in that order everywhere (changed from yellow, blue, red, violet at the user's request).
 - **Data:**
   - `events.color` (text, empty or one of the palette), `events.footballer` (text), `events.player_source` (empty = typed by hand, `color` = filled from a link).
   - `matches.colours` (JSON text): `{"blue": "Kuba", "red": "Petr", ...}`, a person's name per colour.

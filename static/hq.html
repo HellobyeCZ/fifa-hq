@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0b1222">
 <title>HQ</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="/static/css/base.css?v=9">
+<link rel="stylesheet" href="/static/css/base.css?v=10">
 <link rel="stylesheet" href="/static/css/hq.css?v=8">
 <style>
   /* Laptop layout: the header holds the page tabs and the other pages; Matchday is columns that scroll on their own. */
@@ -86,6 +86,10 @@
         <div class="sg-opts" id="sheet-players"></div>
         <input name="player" list="players" autocomplete="off" maxlength="40" placeholder="Or type a name" aria-label="Player">
       </div>
+      <div class="field" id="sheet-colour-field"><span>Or the scorer's colour</span>
+        <div class="sg-opts" id="sheet-colours"></div>
+        <input type="hidden" name="color">
+      </div>
       <label class="field">Minute (optional)
         <input name="minute" type="number" inputmode="numeric" min="0" max="130">
       </label>
@@ -109,7 +113,7 @@
     </form>
   </div>
 
-  <script src="/static/js/common.js?v=9"></script>
-  <script src="/static/js/hq.js?v=19"></script>
+  <script src="/static/js/common.js?v=10"></script>
+  <script src="/static/js/hq.js?v=21"></script>
 </body>
 </html>

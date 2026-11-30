@@ -23,7 +23,7 @@
 
 ## Later
 - [ ] Try the capture agent on the real capture card at 1080p and check the crop with `capture.calibrate`.
-- [ ] A second capture card for PS4 2 (`--console 2`).
+- [ ] A second capture card for PS4 2 (`--console 2`): works with recordings (the test night runs one on PS4 2); not tried with real hardware.
 
 ## Done recently
 - [x] Goal and card dialog offers the pair's real players.

@@ -122,7 +122,7 @@ const HQ = (() => {
   }
 
   // Controller colours (app/colours.py): a goal can carry the scorer's colour; a match links colours to people.
-  const PALETTE = ["yellow", "blue", "red", "violet"];
+  const PALETTE = ["red", "blue", "violet", "yellow"];
   const colourName = (c) => (c ? c[0].toUpperCase() + c.slice(1) : "");
   const titleCase = (s) => s.toLowerCase().replace(/(^|[\s.\-'])([a-z])/g, (m, a, b) => a + b.toUpperCase());
   // Who scored: the person, else the controller colour ("Blue"), else "".

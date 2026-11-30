@@ -61,7 +61,17 @@ def test_missing_codes_filled_from_clubs():
     assert codes["Old pair"] == "LIL" and codes["Own code"] == "ACM"
 
 
+def test_code_can_be_a_club_name():
+    """Some score displays show the club's short name ("PARIS SG") instead of a code."""
+    r = asyncio.run(main.api_add_team(main.TeamIn(name="Leo & Mia", player1="Leo", player2="Mia",
+                                                  club="Paris Saint-Germain", code="PARIS SG")))
+    t = main.conn.execute("SELECT code FROM teams WHERE id=?", (r["id"],)).fetchone()
+    assert t["code"] == "PARIS SG"
+    asyncio.run(main.api_delete_team(r["id"]))
+
+
 if __name__ == "__main__":
+    test_code_can_be_a_club_name()
     test_club_is_a_team_setting()
     test_confirm_creates_goal_events()
     test_missing_codes_filled_from_clubs()  # last: it adds pairs to the shared database

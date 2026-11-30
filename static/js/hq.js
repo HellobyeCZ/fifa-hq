@@ -511,7 +511,7 @@
       <label class="field">Team name${inp(`${k}name`, 'maxlength="40"', tm.name)}</label>
       <div class="grid2"><label class="field">Player 1${inp(`${k}p1`, 'maxlength="30"', tm.player1)}</label><label class="field">Player 2${inp(`${k}p2`, 'maxlength="30"', tm.player2)}</label></div>
       <div class="grid2"><label class="field">Club in EA FC${inp(`${k}club`, 'maxlength="40" placeholder="e.g. Real Madrid"', tm.club || "")}</label>
-        <label class="field">Code on the score display${inp(`${k}code`, 'maxlength="5" placeholder="e.g. RMA"', tm.code || "")}</label></div>
+        <label class="field">Code on the score display${inp(`${k}code`, 'maxlength="12" placeholder="e.g. RMA or PARIS SG"', tm.code || "")}</label></div>
       <div class="row"><label class="field" style="flex:1">Short code${inp(`${k}short`, 'maxlength="4"', tm.short)}</label>
         <label class="field">Colour<input type="color" data-draft="${k}color" value="${esc(dv(`${k}color`, tm.color))}"></label></div>
       <div class="grid2"><button class="btn" data-act="cancel-team">Cancel</button><button class="btn btn-primary" data-act="save-team" data-id="${tm.id}">Save team</button></div>
@@ -869,6 +869,7 @@
     sform.player.value = ctx.event ? ctx.event.player : "";
     sform.minute.value = ctx.event && ctx.event.minute !== null ? ctx.event.minute : "";
     sform.footballer.value = ctx.event ? HQ.titleCase(ctx.event.footballer || "") : "";
+    sform.color.value = ctx.event ? ctx.event.color || "" : "";
     sheetPlayers();
     sheet.showModal();
   }
@@ -883,14 +884,34 @@
     const box = document.getElementById("sheet-players");
     const who = document.getElementById("sheet-who");
     if (who) who.textContent = names.length ? `${type === "goal" ? "Who scored?" : "Who got the card?"} Pick to save straight away${DESK ? ", or press " + names.map((_, i) => i + 1).join(", ") : ""}` : "Who (optional)";
-    box.innerHTML = names.map((p, i) => `<button type="button" class="btn sg-opt${same(sform.player.value, p) ? " on" : ""}" data-pick="${esc(p)}"
-      aria-pressed="${same(sform.player.value, p)}">${esc(p === OWN ? "Own goal" : p)}${DESK ? ` <kbd>${i + 1}</kbd>` : ""}</button>`).join("")
+    box.innerHTML = names.map((p, i) => { const c = colourOf(m, p); return `<button type="button" class="btn sg-opt${same(sform.player.value, p) ? " on" : ""}" data-pick="${esc(p)}"
+      aria-pressed="${same(sform.player.value, p)}">${c ? `<span class="dot" style="--c:var(--ctl-${c})"></span>` : ""}${esc(p === OWN ? "Own goal" : p)}${DESK ? ` <kbd>${i + 1}</kbd>` : ""}</button>`; }).join("")
       || `<span class="muted">Name the players on the Teams tab to pick them here.</span>`;
+    // goals can also be logged by the scorer's controller colour: the match's links name them
+    document.getElementById("sheet-colour-field").hidden = type !== "goal";
+    document.getElementById("sheet-colours").innerHTML = HQ.PALETTE.map((c) => {
+      const who = (m.colours || {})[c];
+      return `<button type="button" class="btn sg-opt${sform.color.value === c ? " on" : ""}" data-pick-colour="${c}" aria-pressed="${sform.color.value === c}">
+        <span class="dot" style="--c:var(--ctl-${c})"></span>${esc(who || HQ.colourName(c))}</button>`;
+    }).join("");
   }
+  // the colour a person holds in this match ("" when not linked)
+  const colourOf = (m, person) => Object.keys(m.colours || {}).find((c) => same(m.colours[c], person)) || "";
   function pickAndSave(name) {
     sform.player.value = name;
+    const c = name === OWN ? "" : colourOf(byId[sheetCtx.matchId], name);
+    if (c) sform.color.value = c;   // picking a person also tags the goal with their colour
     sheet.close("save");
   }
+  function pickColourAndSave(c) {
+    sform.color.value = c;
+    sform.player.value = "";        // the link names the scorer (and follows if the link changes)
+    sheet.close("save");
+  }
+  document.getElementById("sheet-colours").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-pick-colour]");
+    if (b) pickColourAndSave(b.dataset.pickColour);
+  });
   document.getElementById("sheet-players").addEventListener("click", (e) => {
     const b = e.target.closest("[data-pick]");
     if (b) pickAndSave(b.dataset.pick);
@@ -910,13 +931,15 @@
     const type = sform.querySelector("input[name=type]:checked").value;
     const minuteVal = intOrNull(sform.minute.value);
     if (sheetCtx.event) {
-      await act(() => api(`/api/events/${sheetCtx.event.id}`, { method: "PATCH", body: { player: sform.player.value, minute: minuteVal, side, footballer: sform.footballer.value } }), "Event updated");
+      await act(() => api(`/api/events/${sheetCtx.event.id}`, { method: "PATCH", body: { player: sform.player.value, minute: minuteVal, side, footballer: sform.footballer.value, ...(type === "goal" ? { color: sform.color.value } : {}) } }), "Event updated");
     } else {
       const m = byId[sheetCtx.matchId];
-      const r = await act(() => api(`/api/matches/${sheetCtx.matchId}/events`, { method: "POST", body: { type, side, player: sform.player.value, minute: minuteVal, footballer: sform.footballer.value } }));
+      const r = await act(() => api(`/api/matches/${sheetCtx.matchId}/events`, { method: "POST", body: { type, side, player: sform.player.value, minute: minuteVal, footballer: sform.footballer.value, ...(type === "goal" && sform.color.value ? { color: sform.color.value } : {}) } }));
       if (r && r.id) {
         const what = type === "goal" ? "Goal" : type === "red" ? "Red card" : "Yellow card";
-        done(`${what} for ${sideName(m[side], true)}${sform.player.value ? `: ${sform.player.value === OWN ? "own goal" : sform.player.value}` : ""}`,
+        const who = sform.player.value === OWN ? "own goal" : sform.player.value
+          || (type === "goal" && sform.color.value ? (m.colours || {})[sform.color.value] || HQ.colourName(sform.color.value) : "");
+        done(`${what} for ${sideName(m[side], true)}${who ? `: ${who}` : ""}`,
           { msg: `${what} removed`, fn: () => api(`/api/events/${r.id}`, { method: "DELETE" }) });
       }
     }

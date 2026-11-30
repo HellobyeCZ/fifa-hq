@@ -114,6 +114,7 @@ input[type=text], input[type=number], input[type=password], input[type=time], in
 }
 input:focus-visible, select:focus-visible { border-color: var(--amber); }
 input[type=color] { width: 44px; height: 44px; padding: 2px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--night-deep); }
+[hidden] { display: none !important; }
 label.field, .field { display: grid; gap: 0.3em; font-size: 0.9rem; color: var(--muted); }
 label.check { display: flex; align-items: center; gap: 0.6em; min-height: 44px; }
 label.check input { width: 20px; height: 20px; accent-color: var(--amber); }

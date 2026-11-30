@@ -40,7 +40,7 @@ def links(mid, mapping):
 
 
 def test_check_links():
-    assert colours.PALETTE == ("yellow", "blue", "red", "violet")
+    assert colours.PALETTE == ("red", "blue", "violet", "yellow")
     assert colours.check_links({"blue": " Kuba ", "red": ""}) == {"blue": "Kuba"}
     for bad in ({"blue": "Kuba", "red": "kuba"}, {"green": "Kuba"}):
         try:

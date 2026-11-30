@@ -6,10 +6,17 @@ Start FIFA HQ first. This REPLACES the current tournament and its pairs (the arc
 8 placeholder pairs in 2 groups of 4, everyone to the quarter-finals (1st v 4th, 2nd v 3rd), 3rd place and
 5th-8th place, so every pair plays 6 matches. 2 PS4s,
 17:00 start, group matches 15 min, playoffs 20 min, 10 min break. Each slot has two matches live at once.
-The three recordings in _testFootage/ play through the capture agent on PS4 1, as if from the capture card
-(automatic kick-off, goals, clips); a recording that isn't there is simulated instead. Every other match gets
+The recordings in _testFootage/ play through the capture agent on the PS4 their match is planned on, as if from a
+capture card (automatic kick-off, goals, clips, the scorer banner), each once; the 2v2 final (PSG v PSG, Ligue 1
+display) runs with --crop 0,0,0.44,0.18 and the pairs' code "PARIS SG". A recording that isn't there is simulated. Every other match gets
 made-up goals with scorers, cards, extra time and penalties. At the end the match and event times are set to the
 17:00 timetable. FIFA_HQ_DATA=/path runs it against an app started on that data folder.
+
+Colours, as on a real night: each of the four people holds a controller colour. At kick-off the links come
+pre-filled from the pairs' last match, and in about half the matches they are shuffled (colours change between
+matches). Most goals carry only the scorer's colour and get named from the links (sometimes a colour of the other
+pair: an own goal); some are named by hand, and some get a footballer typed in. The recording goals get their
+colour tapped afterwards; the capture agent adds the footballer when the display shows a scorer banner.
 """
 import json
 import os
@@ -34,7 +41,7 @@ TEAMS = [  # order matters: the snake draw puts them A, B, B, A, A, B, B, A
     ("Emil & Fanny", "Emil", "Fanny", "Real Madrid"),
     ("Gustav & Hana", "Gustav", "Hana", "Arsenal"),
     ("Igor & Jana", "Igor", "Jana", "Milan"),
-    ("Karel & Lucie", "Karel", "Lucie", "Bayern Munich"),
+    ("Karel & Lucie", "Karel", "Lucie", "Paris Saint-Germain"),
     ("Leo & Mia", "Leo", "Mia", "Paris Saint-Germain"),
     ("Oskar & Petra", "Oskar", "Petra", "Liverpool"),
 ]
@@ -43,12 +50,23 @@ if "--yes" not in sys.argv:
     print("This replaces the current tournament. Run again with --yes to go ahead.")
     sys.exit(2)
 
-FOOTAGE = {  # clubs on screen -> recording
-    frozenset({"Barcelona", "Real Madrid"}): "_testFootage/EA Sports FC 24 - PS4 Slim gameplay.mp4",
-    frozenset({"Manchester City", "Arsenal"}): "_testFootage/FC 24 - Man City vs Arsenal | Premier League 2023_24 - Gameplay PS4.mp4",
-    frozenset({"Manchester City", "Milan"}): "_testFootage/FC 24 PS4 - Man City vs Milan | Friendly Match 2024.mp4",
+FOOTAGE = {  # clubs on screen -> recording, extra agent options
+    frozenset({"Barcelona", "Real Madrid"}): ("_testFootage/EA Sports FC 24 - PS4 Slim gameplay.mp4", []),
+    frozenset({"Manchester City", "Arsenal"}): ("_testFootage/FC 24 - Man City vs Arsenal | Premier League 2023_24 - Gameplay PS4.mp4", []),
+    frozenset({"Manchester City", "Milan"}): ("_testFootage/FC 24 PS4 - Man City vs Milan | Friendly Match 2024.mp4", []),
+    # the 2v2 final, PSG v PSG on the Ligue 1 display: full names ("PARIS SG") on one wide row
+    frozenset({"Paris Saint-Germain"}): ("_testFootage/EA FC24 2v2 Tournament 26.5.2024. - FINALS.mp4", ["--crop", "0,0,0.44,0.18"]),
 }
-FOOTAGE = {k: v for k, v in FOOTAGE.items() if (ROOT / v).exists()}
+FOOTAGE = {k: v for k, v in FOOTAGE.items() if (ROOT / v[0]).exists()}
+CODES = {"Paris Saint-Germain": "PARIS SG"}   # as the Ligue 1 display shows it
+PALETTE = ["red", "blue", "violet", "yellow"]
+FOOTBALLERS = {
+    "Manchester City": ["HAALAND", "FODEN", "DE BRUYNE", "ALVAREZ"], "Barcelona": ["LEWANDOWSKI", "YAMAL", "PEDRI", "RAPHINHA"],
+    "Real Madrid": ["BELLINGHAM", "VINICIUS JR", "RODRYGO", "VALVERDE"], "Arsenal": ["SAKA", "ODEGAARD", "MARTINELLI", "HAVERTZ"],
+    "Milan": ["LEAO", "GIROUD", "PULISIC", "REIJNDERS"], "Bayern Munich": ["KANE", "MUSIALA", "SANE", "GNABRY"],
+    "Paris Saint-Germain": ["MBAPPE", "DEMBELE", "BARCOLA", "KOLO MUANI"], "Liverpool": ["SALAH", "NUNEZ", "DIAZ", "GAKPO"],
+}
+COUNT = {"by colour": 0, "own goal by colour": 0, "by hand": 0, "footballer typed": 0, "links shuffled": 0}
 
 
 def api(method, path, body=None):
@@ -84,24 +102,15 @@ api("PUT", "/api/settings", {"tournament_name": "Test night", "consoles": 2, "st
                              "minutes_per_match": 15, "minutes_per_playoff": 20, "break_minutes": 10,
                              "group_draws": "extra_time"})
 for name, p1, p2, club in TEAMS:
-    api("POST", "/api/teams", {"name": name, "player1": p1, "player2": p2, "club": club})
+    api("POST", "/api/teams", {"name": name, "player1": p1, "player2": p2, "club": club, **({"code": CODES[club]} if club in CODES else {})})
 api("POST", "/api/tournament/generate", {"format": {"type": "groups_knockout", "groups": 2, "advance": 4,
                                                     "third_place": True, "fifth_place": True}, "shuffle": False})
 st = state()
 for g in st["stages"][0]["groups"]:
     log(f"Group {g['grp']}:", ", ".join(r["name"] for r in g["table"]))
 
-# the recordings play on PS4 1: swap each onto PS4 1 with the match planned beside it
+# each recording plays on the PS4 its match is planned on (a capture card per PS4: --console 1 or 2)
 db = sqlite3.connect(DATA / "fifa.db")
-for m in st["matches"]:
-    if clubs(m) in FOOTAGE and m["console"] != 1:
-        mate = next(x for x in st["matches"] if x["planned_start"] == m["planned_start"] and x["console"] == 1)
-        db.execute("UPDATE matches SET console=1 WHERE id=?", (m["id"],))
-        db.execute("UPDATE matches SET console=2 WHERE id=?", (mate["id"],))
-        log(f"moved {m['label']} {m['home']['team']['name']} v {m['away']['team']['name']} to PS4 1")
-db.commit()
-api("PUT", "/api/settings", {"tournament_name": "Test night"})  # broadcast the change
-st = state()
 plan = {m["id"]: (m["planned_start"], m["planned_end"], m["console"]) for m in st["matches"]}
 for m in sorted(st["matches"], key=lambda m: (m["planned_start"], m["console"])):
     log(f"plan {time.strftime('%H:%M', time.localtime(m['planned_start']))} PS4 {m['console']} {m['label']}: "
@@ -115,16 +124,53 @@ def players(side):
     return side["team"]["players"]
 
 
+def set_colours(m):
+    """After kick-off: the links pre-filled from the last match stay, or (first match, or ~half the time) the four
+    people get a new shuffle of the colours."""
+    m = state()["by"][m["id"]]
+    people = players(m["home"]) + players(m["away"])
+    if len(m["colours"]) < len(people) or rnd.random() < 0.5:
+        cols = rnd.sample(PALETTE, len(people))
+        api("PUT", f"/api/matches/{m['id']}/colours", {"colours": dict(zip(cols, people))})
+        COUNT["links shuffled"] += 1
+    m = state()["by"][m["id"]]
+    log("   colours: " + ", ".join(f"{c} {p}" for c, p in m["colours"].items()))
+    return m["colours"]
+
+
+def goal_body(m, side, links):
+    """A goal as /hq would log it: mostly just the scorer's colour; now and then a colour of the other pair
+    (own goal), or a name picked by hand; sometimes the footballer typed in."""
+    other = "away" if side == "home" else "home"
+    mine = [c for c, p in links.items() if p in players(m[side])]
+    theirs = [c for c, p in links.items() if p in players(m[other])]
+    r = rnd.random()
+    if r < 0.07 and theirs:
+        body = {"color": rnd.choice(theirs)}
+        COUNT["own goal by colour"] += 1
+    elif r < 0.85 and mine:
+        body = {"color": rnd.choice(mine)}
+        COUNT["by colour"] += 1
+    else:
+        body = {"player": rnd.choice(players(m[side]))}
+        COUNT["by hand"] += 1
+    if rnd.random() < 0.5:
+        body["footballer"] = rnd.choice(FOOTBALLERS.get(m[side]["team"]["club"], ["SUBSTITUTE"]))
+        COUNT["footballer typed"] += 1
+    return body
+
+
 def simulate(m):
-    """A made-up match: goals with scorers, a few cards, then the result to confirm."""
+    """A made-up match: goals with scorers (by colour), a few cards, then the result to confirm."""
     ko = m["knockout"]
+    links = set_colours(m)
     hg, ag = rnd.choice([0, 1, 1, 2, 2, 3, 4]), rnd.choice([0, 1, 1, 2, 2, 3])
     mins = sorted(rnd.sample(range(3, 90), hg + ag))
     sides = ["home"] * hg + ["away"] * ag
     rnd.shuffle(sides)
     for minute, side in zip(mins, sides):
         api("POST", f"/api/matches/{m['id']}/events", {"type": "goal", "side": side, "minute": minute,
-                                                       "player": rnd.choice(players(m[side]))})
+                                                       **goal_body(m, side, links)})
     for _ in range(rnd.choice([0, 1, 1, 2])):
         side = rnd.choice(["home", "away"])
         api("POST", f"/api/matches/{m['id']}/events", {"type": "yellow", "side": side, "minute": rnd.randint(5, 88),
@@ -138,7 +184,7 @@ def simulate(m):
         if not ko and rnd.random() < 0.5:
             side = rnd.choice(["home", "away"])
             api("POST", f"/api/matches/{m['id']}/events", {"type": "goal", "side": side, "minute": rnd.randint(93, 112),
-                                                           "player": rnd.choice(players(m[side]))})
+                                                           **goal_body(m, side, links)})
             result = {"home_goals": hg + (side == "home"), "away_goals": ag + (side == "away"),
                       "decided": "et", "note": "golden goal"}
         else:
@@ -151,26 +197,30 @@ def simulate(m):
 
 
 def name_scorers(m):
-    """The agent logs goals without a name: pick who scored each one."""
+    """The agent logs goals without a name: tap the scorer's colour on each (the links name them)."""
+    links = set_colours(m)
     for e in m["events"]:
         if e["type"] == "goal" and not e["player"]:
-            api("PATCH", f"/api/events/{e['id']}", {"player": rnd.choice(players(m[e["side"]]))})
+            mine = [c for c, p in links.items() if p in players(m[e["side"]])]
+            api("PATCH", f"/api/events/{e['id']}", {"color": rnd.choice(mine)})
+            COUNT["by colour"] += 1
 
 
-def run_recording(m):
-    path = str(ROOT / FOOTAGE[clubs(m)])
-    log(f"capture agent on PS4 1: {Path(path).name}")
-    out = subprocess.run([sys.executable, "-m", "capture.agent", "--file", path, "--server", BASE, "--console", "1"],
+def run_recording(m, console):
+    path, extra = FOOTAGE[clubs(m)]
+    path = str(ROOT / path)
+    log(f"capture agent on PS4 {console}: {Path(path).name}")
+    out = subprocess.run([sys.executable, "-m", "capture.agent", "--file", path, "--server", BASE, "--console", str(console), *extra],
                          capture_output=True, text=True, cwd=ROOT)
     for line in out.stdout.splitlines():
-        if any(k in line for k in ("kick-off", "GOAL", "clip", "turned", "live match", "couldn't")):
+        if any(k in line for k in ("kick-off", "GOAL", "turned", "live match", "couldn't", "banner")):
             log("   agent:", line.strip())
     if out.returncode:
         log("   agent failed:", out.stderr[-800:])
         raise SystemExit(1)
 
 
-played = 0
+played, USED = 0, set()
 while True:
     st = state()
     if st["tournament"].get("champion"):
@@ -182,14 +232,15 @@ while True:
             slot.append((cs["console"], m))
     if not slot:
         raise SystemExit("nothing to play, but no champion yet")
-    rec = [m for c, m in slot if clubs(m) in FOOTAGE and c == 1]
-    sims = [(c, m) for c, m in slot if m not in rec]
+    rec = [(c, m) for c, m in slot if clubs(m) in FOOTAGE and clubs(m) not in USED]   # each recording plays once
+    sims = [(c, m) for c, m in slot if (c, m) not in rec]
     results = {}
     for c, m in sims:  # kick off by hand, like pressing Kick off on /hq
         api("POST", f"/api/matches/{m['id']}/start", {"console": c})
         log(f"kick-off PS4 {c}: {m['label']} {m['home']['team']['name']} v {m['away']['team']['name']}")
-    for m in rec:      # the agent sees the match start on screen and kicks it off itself
-        run_recording(m)
+    for c, m in rec:   # the agent sees the match start on screen and kicks it off itself
+        USED.add(clubs(m))
+        run_recording(m, c)
     for c, m in sims:
         results[m["id"]] = simulate(m)
     st = state()
@@ -230,3 +281,9 @@ st = state()
 log(f"done: {played} matches, champion {st['tournament']['champion']['name']}")
 last = max(m["ended_at"] for m in st["matches"] if m["ended_at"])
 log("night ends", time.strftime("%H:%M", time.localtime(last)))
+goals = [e for m in st["matches"] for e in m["events"] if e["type"] == "goal"]
+log(f"goals {len(goals)}: named from a colour {sum(e['player_source'] == 'color' for e in goals)} "
+    f"(own goals {sum(e['player_source'] == 'color' and e['player'] == 'own goal' for e in goals)}), "
+    f"named by hand {sum(bool(e['player']) and e['player_source'] != 'color' for e in goals)}, "
+    f"unnamed {sum(not e['player'] for e in goals)}, with a footballer {sum(bool(e['footballer']) for e in goals)}")
+log("script: " + ", ".join(f"{k} {v}" for k, v in COUNT.items()))

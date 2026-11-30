@@ -290,6 +290,17 @@ def resolve_device(fragment: str) -> str:
     raise SystemExit(f"No capture device matching {fragment!r}. Is the card plugged in? Try --list-devices.")
 
 
+def parse_crop(text: str) -> list[float]:
+    """"x,y,w,h" as fractions of the picture: where the score display is. ValueError if it doesn't fit."""
+    try:
+        x, y, w, h = (float(v) for v in text.split(","))
+    except ValueError:
+        raise ValueError("--crop takes four numbers: x,y,width,height as fractions, e.g. 0,0,0.44,0.18") from None
+    if not (0 <= x < 1 and 0 <= y < 1 and 0 < w and 0 < h and x + w <= 1 and y + h <= 1):
+        raise ValueError("--crop must stay inside the picture: x,y,width,height between 0 and 1")
+    return [x, y, w, h]
+
+
 def main(argv=None) -> int:
     from . import config
     p = argparse.ArgumentParser(prog="capture.agent", description="Read the score from the PS4 picture and log goals.")
@@ -300,6 +311,8 @@ def main(argv=None) -> int:
     p.add_argument("--keep-segments", action="store_true", help="don't delete the buffer when stopping")
     p.add_argument("--match", type=int, help="with --file: a recording of this match (goals and clips go to it)")
     p.add_argument("--console", type=int, default=1, help="the PS4 the capture card is connected to (default 1)")
+    p.add_argument("--crop", help="where the score display is, x,y,width,height as fractions (default from config: "
+                   "0,0,0.30,0.18; a wide one-row display like Ligue 1's needs 0,0,0.44,0.18)")
     args = p.parse_args(argv)
     if shutil.which("ffmpeg") is None:
         raise SystemExit("ffmpeg is needed: brew install ffmpeg")
@@ -310,6 +323,11 @@ def main(argv=None) -> int:
 
     cfg = config.load()
     cfg["console"] = args.console
+    if args.crop:
+        try:
+            cfg["crop"] = parse_crop(args.crop)
+        except ValueError as e:
+            p.error(str(e))
     if args.match:
         if not args.file:
             raise SystemExit("--match needs --file (a recording of that match)")

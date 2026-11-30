@@ -2,7 +2,8 @@
 
 Every league has its own display, but they come in two shapes:
 - two stacked rows, "CODE score" over "CODE score" (LaLiga, the friendly one): top row = the game's home side;
-- one row, "CODE score [logo] score CODE" (Premier League): left = home.
+- one row, "CODE score [logo] score CODE" (Premier League): left = home; some leagues show the club's name instead of
+  a code ("PARIS SG 1 [logo] 1 PARIS SG", Ligue 1), accepted when the clock is on screen.
 The shape is worked out from where the two team codes (or, without codes, two digits) sit, and remembered, so a
 single digit read later can still be put on the right side. Boxes are (x, y, w, h, text), normalised to the crop,
 y measured from the top.
@@ -13,6 +14,7 @@ from dataclasses import dataclass, field
 CLOCK = re.compile(r"^(\d{1,3})[:.](\d{2})$")
 CODE = re.compile(r"^[A-Z][A-Z0-9]{1,3}$")              # MCI, MIL, RMA, B04 (sometimes read short: "RM")
 DIGIT = re.compile(r"^[^\w]*(\d{1,2})[^\d\s]{0,2}$")    # "2", "-1", "3=", "0F": a score with a bit of the logo
+NAME = re.compile(r"^[A-Z][A-Z0-9.]*( [A-Z0-9.]+){0,2}$")  # a club's short name in place of a code: "PARIS SG"
 
 
 @dataclass(frozen=True)
@@ -63,9 +65,12 @@ class ScoreReader:
         return f"{m.group(1)}:{m.group(2)}", int(m.group(1)) * 60 + int(m.group(2)), b
 
     @staticmethod
-    def _codes(boxes):
-        """The two team codes and the shape they make: ("row" | "stacked", home box, away box)."""
-        cands = [b for b in boxes if CODE.match(b[4].strip()) and not b[4].strip().isdigit()]
+    def _codes(boxes, names=False):
+        """The two team codes and the shape they make: ("row" | "stacked", home box, away box). With `names`
+        (the clock is on screen), short club names ("PARIS SG") count too."""
+        def label(t):
+            return (CODE.match(t) or (names and len(t) <= 12 and NAME.match(t))) and not t.replace(" ", "").isdigit()
+        cands = [b for b in boxes if label(b[4].strip())]
         pairs = []
         for i, a in enumerate(cands):
             for b in cands[i + 1:]:
@@ -73,8 +78,8 @@ class ScoreReader:
                 h = max(a[3], b[3])
                 if abs(ay - by) < 0.6 * h and 0.15 < abs(ax - bx) < 0.85:
                     pairs.append(("row",) + ((a, b) if ax < bx else (b, a)))
-                elif abs(ax - bx) < 0.1 and 0.6 * h < abs(ay - by) < 3 * h:
-                    pairs.append(("stacked",) + ((a, b) if ay < by else (b, a)))
+                elif abs(ax - bx) < 0.1 and 0.6 * h < abs(ay - by) < 3 * h and CODE.match(a[4].strip()) and CODE.match(b[4].strip()):
+                    pairs.append(("stacked",) + ((a, b) if ay < by else (b, a)))   # full names only come in one row
         # the two real codes are set in the same font: prefer the pair closest in size (a garbled "KEOF" isn't)
         pairs.sort(key=lambda p: (abs(p[1][3] - p[2][3]) + abs(p[1][2] - p[2][2]) * 0.5,
                                   -(p[1][2] * p[1][3] + p[2][2] * p[2][3])))
@@ -148,7 +153,7 @@ class ScoreReader:
         """`boxes`: the normal read. `extra`: a second read of the inverted picture (logo blanked for one-row
         styles), used only for a score the first one missed."""
         clock, clock_s, clock_box = self._clock(boxes)
-        codes = self._codes(boxes)
+        codes = self._codes(boxes, names=clock is not None)
         if codes:
             _, hc, ac = codes
             if not self.layout or self.layout.kind != codes[0]:

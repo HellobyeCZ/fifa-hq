@@ -529,7 +529,18 @@ def test_banner_reading_does_not_block_the_frame_loop():
         banner.read = real
 
 
-TESTS += [test_client_set_footballer, test_banner_job_runs_after_the_window, test_banner_reading_does_not_block_the_frame_loop]
+def test_crop_option():
+    from capture.agent import parse_crop
+    assert parse_crop("0,0,0.44,0.18") == [0.0, 0.0, 0.44, 0.18]
+    for bad in ("0,0,0.44", "0,0,1.2,0.18", "a,b,c,d", "0,0,0,0.18"):
+        try:
+            parse_crop(bad)
+            raise AssertionError(f"expected an error for {bad}")
+        except ValueError:
+            pass
+
+
+TESTS += [test_crop_option, test_client_set_footballer, test_banner_job_runs_after_the_window, test_banner_reading_does_not_block_the_frame_loop]
 
 if __name__ == "__main__":
     for t in TESTS:
