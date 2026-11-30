@@ -112,14 +112,45 @@
   }
 
   // ---------------------------------------------------------- bracket
-  // During the group stage the screen swaps between the tables (20 s) and the bracket as it would be now (12 s).
-  let mainView = "tables";
+  // Tables or bracket: fixed by the switch in the top bar (keys T, B, A), or Auto, which swaps them all night:
+  // the view of the current stage for 20 s (tables in the groups, the bracket in the knockout), the other for 12 s.
+  const VIEW_KEY = `screen_view_${myConsole}`;
+  let viewMode = ["tables", "bracket", "auto"].includes(params.get("view")) ? params.get("view") : (HQ.store.get(VIEW_KEY) || "auto");
+  let autoView = null;   // what Auto shows now; null = the current stage's own view
+  let rotateTimer = null;
+  const stagesNow = () => {
+    const active = st.stages.find((s) => !s.complete) || st.stages[st.stages.length - 1];
+    return { active, ko: st.stages.find((s) => s.kind === "knockout"), groups: st.stages.find((s) => s.kind !== "knockout") };
+  };
+  const homeView = () => (stagesNow().active.kind === "knockout" ? "bracket" : "tables");
   function rotate() {
-    mainView = mainView === "tables" ? "bracket" : "tables";
-    if (st) renderMain();
-    setTimeout(rotate, mainView === "tables" ? 20000 : 12000);
+    clearTimeout(rotateTimer);
+    if (st && st.stages.length) {
+      autoView = (autoView || homeView()) === "tables" ? "bracket" : "tables";
+      if (viewMode === "auto") renderMain();
+    }
+    rotateTimer = setTimeout(rotate, st && st.stages.length && autoView === homeView() ? 20000 : 12000);
   }
-  setTimeout(rotate, 20000);
+  rotateTimer = setTimeout(rotate, 20000);
+
+  function setView(mode) {
+    viewMode = mode;
+    HQ.store.set(VIEW_KEY, mode);
+    if (mode === "auto") { autoView = null; clearTimeout(rotateTimer); rotateTimer = setTimeout(rotate, 20000); }
+    if (st) renderMain();
+  }
+  const views = document.createElement("div");
+  views.className = "views";
+  views.setAttribute("role", "group");
+  views.setAttribute("aria-label", "What the screen shows");
+  views.innerHTML = [["tables", "Tables", "T"], ["bracket", "Bracket", "B"], ["auto", "Auto", "A"]]
+    .map(([v, label, k]) => `<button data-view="${v}" title="Key ${k}">${label}</button>`).join("");
+  views.addEventListener("click", (e) => { const b = e.target.closest("[data-view]"); if (b) setView(b.dataset.view); });
+  document.addEventListener("keydown", (e) => {
+    if (showing || e.metaKey || e.ctrlKey || e.altKey) return;
+    const v = { t: "tables", b: "bracket", a: "auto" }[e.key.toLowerCase()];
+    if (v) setView(v);
+  });
 
   function renderBracket(stage) {
     const b = HQ.bracket(st, byId, stage);
@@ -131,20 +162,29 @@
   function fitBracket() {
     const p = $("main-panel").querySelector(".pyr");
     if (!p) return;
-    p.style.fontSize = "";
     const over = () => p.scrollHeight > p.clientHeight + 1;
-    let size = parseFloat(getComputedStyle(p).fontSize);
-    while (over() && size > 9) { size -= 0.5; p.style.fontSize = `${size}px`; }
+    const fit = (wide) => {  // the largest text that fits, with the placement matches in one column or two by two
+      p.style.fontSize = "";
+      p.classList.toggle("wide-extra", wide);
+      let size = parseFloat(getComputedStyle(p).fontSize);
+      while (over() && size > 9) { size -= 0.5; p.style.fontSize = `${size}px`; }
+      return size;
+    };
+    const narrow = fit(false);
+    if (p.querySelector(".pyr-col.extra") && fit(true) <= narrow) fit(false);
   }
   window.addEventListener("resize", () => { if (st) renderMain(); });
+  if (document.fonts) document.fonts.ready.then(() => fitBracket());
 
   function renderMain() {
-    if (!st.stages.length) { $("main-panel").innerHTML = ""; return; }
-    const active = st.stages.find((s) => !s.complete) || st.stages[st.stages.length - 1];
-    const ko = st.stages.find((s) => s.kind === "knockout");
-    if (active.kind === "knockout") renderBracket(active);
-    else if (mainView === "bracket" && ko) renderBracket(ko);
-    else renderTables(active);
+    if (!st.stages.length) { $("main-panel").innerHTML = ""; views.hidden = true; return; }
+    const { ko, groups } = stagesNow();
+    views.hidden = !(ko && groups);  // only a night with both has something to switch between
+    if (!views.parentNode) $("t-progress").parentNode.prepend(views);
+    views.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === viewMode)));
+    const show = !groups ? "bracket" : !ko ? "tables" : viewMode === "auto" ? (autoView || homeView()) : viewMode;
+    if (show === "bracket") renderBracket(ko);
+    else renderTables(groups);
   }
 
   // ---------------------------------------------------------- side lists

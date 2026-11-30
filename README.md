@@ -112,7 +112,7 @@ Every write needs the header `X-PIN: <pin>`.
 | `POST /api/events/{id}/clip` `{"file":"goal_123.mp4"}` | Attach a clip already saved in `data/clips/`. |
 | `POST /api/live/score` `{"home_goals":1,"away_goals":0,"clock":"23:10"}` | Set the score and clock directly (not used by the agent). |
 
-On `/screen`, goal celebrations, replays and kick-off/full-time messages play one after another; while one is on, **Skip** (Space) moves on and **Skip all** (Esc) clears the queue. Old ones are dropped automatically, so a burst of goals never piles up.
+On `/screen`, the top bar switches between **Tables**, **Bracket** and **Auto** (keys T, B, A). Auto swaps them all night: during the groups mostly the tables, then mostly the bracket. Each TV remembers its choice; `/screen?view=bracket` fixes it from the address. On `/screen`, goal celebrations, replays and kick-off/full-time messages play one after another; while one is on, **Skip** (Space) moves on and **Skip all** (Esc) clears the queue. Old ones are dropped automatically, so a burst of goals never piles up.
 
 Clips should be H.264 MP4 so every browser can play them. Add `?replays=off` to the `/screen` address to turn replays off on that screen.
 
