@@ -17,6 +17,26 @@ BALL_MAX_W = 0.025                    # of the picture's width: a bigger "ball" 
 PERSON_MAX_H = 0.25                   # of the picture's height: bigger is a close-up (replay, celebration)
 
 
+WHITE_R = 5 / 720          # the patch looked at around a ball guess: radius, of the picture's height
+WHITE_MIN = 2              # white pixels needed in it, at 720p (scaled with the picture's area)
+
+
+def looks_white(img, cx: float, cy: float) -> bool:
+    """A ball guess with white around it. YOLO's false balls in EA FC (dark grass patches, worn marks, yellow
+    boots, the coloured triangles) aren't white; measured on 385 guesses labelled by eye in the 720p final: 24 of
+    25 real balls kept, 320 of 360 false ones dropped. (An orange winter ball would be dropped too.)"""
+    import cv2
+    h = img.shape[0]
+    r = max(2, round(WHITE_R * h))
+    x, y = int(round(cx)), int(round(cy))
+    patch = img[max(0, y - r):y + r + 1, max(0, x - r):x + r + 1]
+    if patch.size == 0:
+        return False
+    hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+    white = int(((hsv[..., 1] < 70) & (hsv[..., 2] > 170)).sum())
+    return white >= WHITE_MIN * (h / 720) ** 2
+
+
 def available(model: Path = MODEL) -> str | None:
     """None when it can run, else why not."""
     try:
@@ -56,7 +76,7 @@ class Finder:
             cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
             if not on_pitch(cx, cy, w, h):
                 continue
-            if int(c) == 32 and x1 - x0 <= BALL_MAX_W * w:
+            if int(c) == 32 and x1 - x0 <= BALL_MAX_W * w and looks_white(img, cx, cy):
                 f.balls.append((cx / h, cy / h, p))
             elif int(c) == 0 and p >= 0.25 and y1 - y0 <= PERSON_MAX_H * h:
                 f.people.append(attribution.Person((x0 / h, y0 / h, x1 / h, y1 / h), indicators.marker(img, b)))

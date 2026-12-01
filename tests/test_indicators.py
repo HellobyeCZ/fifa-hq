@@ -124,7 +124,27 @@ def test_scales_with_the_footballer():
     assert indicators.marker(img, box) == "violet"
 
 
-TESTS = [test_reads_each_colour, test_no_marker, test_ignores_things_that_are_not_the_triangle, test_reads_the_tiny_720p_marker,
+def test_white_ball():
+    """A ball guess counts only with white around it: the false ones (dark grass patches, worn marks, yellow
+    boots, the coloured triangles) aren't white. Measured on 385 guesses labelled by eye: 24 of 25 real balls
+    kept, 320 of 360 false ones dropped."""
+    from capture import scorer_colour
+    img = pitch(1280, 720)
+    cv2.circle(img, (200, 200), 4, (235, 235, 235), -1)          # the ball, about 8 px at 720p
+    cv2.circle(img, (400, 200), 4, (40, 70, 40), -1)             # a dark patch of grass
+    cv2.circle(img, (600, 200), 4, bgr(HSV["yellow"]), -1)       # a yellow boot
+    triangle(img, 800, 205, "blue", w=9, h=8)                    # a controller marker
+    assert scorer_colour.looks_white(img, 200, 200)
+    for x in (400, 600, 800):
+        assert not scorer_colour.looks_white(img, x, 200), x
+    # 1080p: the same ball, 1.5 times bigger, still counts; a 2 px glint on grass doesn't
+    big = pitch(1920, 1080)
+    cv2.circle(big, (300, 300), 6, (235, 235, 235), -1)
+    big[500:501, 500:502] = (240, 240, 240)
+    assert scorer_colour.looks_white(big, 300, 300) and not scorer_colour.looks_white(big, 500, 500)
+
+
+TESTS = [test_white_ball, test_reads_each_colour, test_no_marker, test_ignores_things_that_are_not_the_triangle, test_reads_the_tiny_720p_marker,
          test_not_another_footballers_marker, test_not_a_letter_on_a_board, test_scales_with_the_footballer]
 
 if __name__ == "__main__":
