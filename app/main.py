@@ -625,6 +625,7 @@ class EventPatch(BaseModel):
     color: str | None = Field(default=None, pattern=COLOUR_PATTERN)
     footballer: str | None = Field(default=None, max_length=40)
     footballer_if_empty: str | None = Field(default=None, max_length=40)   # the agent's read: a typed name wins
+    color_if_empty: str | None = Field(default=None, pattern=COLOUR_PATTERN)  # the agent's guess: a tapped colour wins
 
 
 @app.patch("/api/events/{event_id}", dependencies=[Depends(require_pin)])
@@ -646,7 +647,17 @@ async def api_edit_event(event_id: int, body: EventPatch):
             conn.execute("UPDATE events SET player_source='' WHERE id=?", (event_id,))
         if body.footballer_if_empty:
             conn.execute("UPDATE events SET footballer=? WHERE id=? AND footballer=''", (body.footballer_if_empty.strip(), event_id))
-        if body.color is not None or (body.side and body.side != e["side"]):
+        if body.color is not None:
+            conn.execute("UPDATE events SET color_source='' WHERE id=?", (event_id,))
+        guessed = False
+        if body.color_if_empty and body.color is None and not e["color"]:
+            m = conn.execute("SELECT * FROM matches WHERE id=?", (e["match_id"],)).fetchone()
+            # only one of the scoring pair's own colours: anything else would turn into a false own goal
+            if body.color_if_empty in colours.side_colours(conn, m, body.side or e["side"]):
+                conn.execute("UPDATE events SET color=?, color_source='auto' WHERE id=? AND color=''",
+                             (body.color_if_empty, event_id))
+                guessed = True
+        if body.color is not None or guessed or (body.side and body.side != e["side"]):
             colours.fill_scorers(conn, e["match_id"])
         if body.side and body.side != e["side"]:
             engine.resolve(conn)

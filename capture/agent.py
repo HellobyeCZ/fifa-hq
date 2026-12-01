@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import banner, frames, recorder
+from .scorer_colour import AFTER as COLOUR_AFTER
 from .client import HQClient, HQError
 from .scorebug import ScoreReader
 from .tracker import Goal, ScoreTracker
@@ -57,7 +58,7 @@ def find_fixture(matches: list[dict], code1: str, code2: str, console: int = 1) 
 
 def flip(g: Goal) -> Goal:
     """A goal read in the game's orientation, turned into the fixture's."""
-    return Goal("away" if g.side == "home" else "home", g.away, g.home, g.goal_time, g.minute, g.detected_at)
+    return Goal("away" if g.side == "home" else "home", g.away, g.home, g.goal_time, g.minute, g.detected_at, g.freeze)
 
 
 def decide(live_match: dict | None, goal: Goal, oldest: bool = False) -> tuple[str, int | None | str]:
@@ -87,6 +88,47 @@ class BannerJob:
 
 
 @dataclass
+class ColourJob:
+    event_id: int
+    goal_time: float
+    freeze: float              # when the clock stopped: the shot is just before
+    pair: tuple[str, ...]      # the scoring pair's colours, from the match's links at the goal
+    others: tuple[str, ...]
+
+
+PALETTE = ("red", "blue", "violet", "yellow")
+
+
+def pair_colours(match: dict, side: str) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
+    """(the scoring side's colours, the other side's) from the match's colour links, or None when either pair
+    has no linked colour (then a marker on the ball can't be told apart)."""
+    links = match.get("colours") or {}
+
+    def people(s):
+        team = (match.get(s) or {}).get("team") or {}
+        return {p.lower() for p in team.get("players", [])}
+
+    other = "away" if side == "home" else "home"
+    mine, theirs = people(side), people(other)
+    pair = tuple(c for c in PALETTE if (links.get(c) or "").lower() in mine - theirs)
+    others = tuple(c for c in PALETTE if (links.get(c) or "").lower() in theirs - mine)
+    return (pair, others) if pair and others else None
+
+
+class LazyFinder:
+    """The colour finder, loaded (YOLO, a few seconds) in the reader thread the first time a goal needs it."""
+
+    def __init__(self):
+        self._finder = None
+
+    def colour(self, *args, **kw):
+        if self._finder is None:
+            from .scorer_colour import Finder
+            self._finder = Finder()
+        return self._finder.colour(*args, **kw)
+
+
+@dataclass
 class ClipJob:
     goal: Goal
     event_id: int
@@ -109,6 +151,8 @@ class Agent:
         self.fixed = cfg.get("match_id")   # an uploaded recording of one match: no kick-off, starts at 0-0
         self.jobs: list[ClipJob] = []
         self.banner_jobs: list[BannerJob] = []      # waiting for the video to reach goal + 50 s
+        self.colour_jobs: list[ColourJob] = []      # waiting for the video to reach the clock stopping
+        self.colour_finder = None                   # set by main() when the vision extras are installed
         self._banners: queue.Queue = queue.Queue()  # handed to the reader thread (OCR takes seconds)
         self._reading: list[BannerJob] = []         # being read now: their video must not be pruned
         self._reader: threading.Thread | None = None
@@ -204,9 +248,24 @@ class Agent:
         self.jobs.append(ClipJob(goal, event_id, self.match_id, goal.goal_time - self.cfg["before"],
                                  goal.goal_time + self.cfg["after"]))
         self.banner_jobs.append(BannerJob(event_id, goal.goal_time, goal.minute))
+        self._colour_job(goal, event_id)
+
+    def _colour_job(self, goal: Goal, event_id: int) -> None:
+        """Look for the scorer's colour in the video, when it can be told: the finder installed, the clock read
+        stopped (the shot is just before), both pairs' colours linked."""
+        if not self.colour_finder:
+            return
+        if goal.freeze is None:
+            self.log(f"no scorer colour for the goal at {fmt(goal.goal_time)}: the clock wasn't read stopped")
+            return
+        sides = pair_colours(self.live or {}, goal.side)
+        if not sides:
+            self.log(f"no scorer colour for the goal at {fmt(goal.goal_time)}: link both pairs' colours on /hq")
+            return
+        self.colour_jobs.append(ColourJob(event_id, goal.goal_time, goal.freeze, *sides))
 
     def run_jobs(self, t: float, final=False) -> None:
-        if not self.jobs and not self.banner_jobs:
+        if not self.jobs and not self.banner_jobs and not self.colour_jobs:
             if final:
                 self.wait_for_banners()   # reads still running in the reader thread
             if int(t) % 30 == 0:
@@ -215,6 +274,7 @@ class Agent:
         segs = recorder.read_segment_list(self.seg_dir / "segs.csv")
         written_to = segs[-1][2] if segs else 0.0
         self._run_banner_jobs(min(written_to, self._analysis_written()), final)
+        self._run_colour_jobs(min(written_to, self._analysis_written()), final)
         for job in list(self.jobs):
             if not final and written_to < job.end:
                 continue
@@ -246,12 +306,26 @@ class Agent:
                 continue
             self.banner_jobs.remove(job)
             self._reading.append(job)
-            if self._reader is None:
-                self._reader = threading.Thread(target=self._read_banners, daemon=True)
-                self._reader.start()
+            self._start_reader()
             self._banners.put(job)
         if final:
             self.wait_for_banners()
+
+    def _run_colour_jobs(self, written_to: float, final: bool) -> None:
+        for job in list(self.colour_jobs):
+            if not final and written_to < job.freeze + COLOUR_AFTER + 1:
+                continue
+            self.colour_jobs.remove(job)
+            self._reading.append(job)
+            self._start_reader()
+            self._banners.put(job)
+        if final:
+            self.wait_for_banners()
+
+    def _start_reader(self) -> None:
+        if self._reader is None:
+            self._reader = threading.Thread(target=self._read_banners, daemon=True)
+            self._reader.start()
 
     def wait_for_banners(self) -> None:
         """Block until every banner handed to the reader thread is read."""
@@ -260,6 +334,9 @@ class Agent:
     def _read_banners(self) -> None:
         while True:
             job = self._banners.get()
+            if isinstance(job, ColourJob):
+                self._read_colour(job)
+                continue
             try:
                 d = frames.best_buffer(self.seg_dir) if self.cfg.get("analysis") else self.seg_dir
                 segs = recorder.read_segment_list(Path(d) / "segs.csv")
@@ -276,20 +353,42 @@ class Agent:
                 self._reading.remove(job)
                 self._banners.task_done()
 
+    def _read_colour(self, job: ColourJob) -> None:
+        try:
+            d = frames.best_buffer(self.seg_dir) if self.cfg.get("analysis") else self.seg_dir
+            segs = recorder.read_segment_list(Path(d) / "segs.csv")
+            colour, why = self.colour_finder.colour(d, segs, job.freeze, job.pair, job.others,
+                                                    levels=self.cfg.get("levels", "as_tagged"))
+            if colour:
+                self.client.set_colour(job.event_id, colour)
+                self.log(f"scorer colour: {colour} (goal at {fmt(job.goal_time)}: {why})")
+            else:
+                self.log(f"no scorer colour for the goal at {fmt(job.goal_time)}: {why}")
+        except Exception as e:  # never let the reader thread die
+            self.log(f"scorer colour for the goal at {fmt(job.goal_time)} failed: {e}")
+        finally:
+            self._reading.remove(job)
+            self._banners.task_done()
+
     def _prune(self, t: float) -> None:
         keep_after = t - self.cfg["buffer_minutes"] * 60
         if self.jobs:
             keep_after = min(keep_after, min(j.start for j in self.jobs))
-        pending = self.banner_jobs + list(self._reading)
+        pending = self.banner_jobs + self.colour_jobs + list(self._reading)
         if pending:
-            keep_after = min(keep_after, min(j.goal_time + BANNER_FROM for j in pending))
+            keep_after = min(keep_after, min(keep_from(j) for j in pending))
         recorder.prune(self.seg_dir, recorder.read_segment_list(self.seg_dir / "segs.csv"), keep_after)
         if self.cfg.get("analysis"):
             hq = recorder.analysis_dir(self.seg_dir)
             keep_hq = t - self.cfg.get("analysis_seconds", 120)
             if pending:
-                keep_hq = min(keep_hq, min(j.goal_time - LOOK_BACK for j in pending))
+                keep_hq = min(keep_hq, min(keep_from(j) for j in pending), min(j.goal_time - LOOK_BACK for j in pending))
             recorder.prune(hq, recorder.read_segment_list(hq / "segs.csv"), keep_hq)
+
+
+def keep_from(job) -> float:
+    """The earliest stream second a pending job still needs."""
+    return job.freeze - LOOK_BACK if isinstance(job, ColourJob) else job.goal_time + BANNER_FROM
 
 
 def fmt(t: float) -> str:
@@ -360,6 +459,14 @@ def main(argv=None) -> int:
         recorder.analysis_dir(seg_dir).mkdir(exist_ok=True)
     client = HQClient(args.server or cfg["server"], cfg["pin"], console=args.console)
     agent = Agent(client, cfg, seg_dir, Path(cfg["clips_dir"]))
+    if cfg.get("scorer_colour"):
+        from . import scorer_colour
+        why = scorer_colour.available()
+        if why:
+            print(f"scorer colours from the video: off ({why})")
+        else:
+            agent.colour_finder = LazyFinder()
+            print("scorer colours from the video: on (filled only when sure; a tapped colour always wins)")
     w, h, fps = cfg["read_width"], cfg["read_height"], cfg["read_fps"]
     size = w * h * 4
     print(f"Capture agent: reading {'file ' + args.file if args.file else 'device ' + source.value}, "

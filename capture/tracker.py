@@ -20,6 +20,7 @@ class Goal:
     goal_time: float     # stream seconds when the goal happened (best estimate)
     minute: int | None   # match minute as FC shows it
     detected_at: float   # stream seconds when the new score was accepted
+    freeze: float | None = None   # stream seconds when the stopped clock was first read (the ball went in), if read
 
 
 class ScoreTracker:
@@ -65,6 +66,25 @@ class ScoreTracker:
             self.last_clock, self.odd_clocks = secs, []
             return True
         return False
+
+    FREEZE_NEAR = 15.0   # the clock stops this close to the goal time
+
+    def _stopped(self, goal_time: float, now: float) -> float | None:
+        """When the clock was first read stopped: the start of the last run of two or more equal clock readings
+        (a running clock changes between readings) near the goal. None if the clock wasn't read stopped."""
+        found, run_start, prev = None, None, None
+        for ts, c in self.clocks:
+            if ts > now:
+                break
+            if prev is not None and c == prev[1]:
+                if run_start is None:
+                    run_start = prev[0]
+                if abs(run_start - goal_time) <= self.FREEZE_NEAR:
+                    found = run_start
+            else:
+                run_start = None
+            prev = (ts, c)
+        return found
 
     def feed(self, t: float, r: Reading) -> Goal | None:
         if not r.visible:
@@ -115,6 +135,6 @@ class ScoreTracker:
             goal_time = self.cand_first - self.lead
         before = [c for ts, c in self.clocks if ts <= goal_time and c is not None]
         minute = before[-1] // 60 + 1 if before else None
-        goal = Goal("home" if dh else "away", score[0], score[1], goal_time, minute, t)
+        goal = Goal("home" if dh else "away", score[0], score[1], goal_time, minute, t, self._stopped(goal_time, t))
         self.base, self.last_seen_base, self.cand = score, t, None
         return goal

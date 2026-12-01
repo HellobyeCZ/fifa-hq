@@ -53,5 +53,10 @@ class HQClient:
         """The in-game player who scored ("MBAPPE"), read from the game's banner; kept only if none was typed."""
         self._call("PATCH", f"/api/events/{event_id}", {"footballer_if_empty": name})   # a typed name wins
 
+    def set_colour(self, event_id: int, colour: str) -> None:
+        """The scorer's controller colour, found in the video; kept only if none was tapped (and only if it is one
+        of the scoring pair's, the server checks)."""
+        self._call("PATCH", f"/api/events/{event_id}", {"color_if_empty": colour})
+
     def attach_clip(self, event_id: int, file: str) -> None:
         self._call("POST", f"/api/events/{event_id}/clip", {"file": file})

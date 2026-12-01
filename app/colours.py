@@ -73,6 +73,15 @@ def fill_scorers(conn, match_id: int) -> int:
     return changed
 
 
+def side_colours(conn, match, side: str) -> set[str]:
+    """The colours linked to the players of one side in a match (pre-filled links count): what a goal for that
+    side can be credited to without becoming an own goal."""
+    links = stored(match) if is_set(match) else suggest(conn, match)
+    mine = _players(conn, match[f"{side}_id"])
+    theirs = _players(conn, match[f"{'away' if side == 'home' else 'home'}_id"])
+    return {c for c, person in links.items() if person.lower() in mine and person.lower() not in theirs}
+
+
 def suggest(conn, match) -> dict[str, str]:
     """Links for a match that has none yet: each pair's colours from that pair's last match with links (only its
     own players). A colour the home pair already uses is left out for the away pair."""

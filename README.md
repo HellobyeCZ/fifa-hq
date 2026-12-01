@@ -101,7 +101,9 @@ Useful commands:
 .venv/bin/python -m capture.agent --file recording.mp4   # run on a recording instead of the card
 ```
 
-Settings go in a `"capture"` section of `data/config.json`, for example `{"capture": {"device": "GC311", "crop": [0, 0, 0.22, 0.18]}}`. `crop` is the part of the picture with the score display (x, y, width, height as fractions; default `[0, 0, 0.30, 0.18]`, the top-left corner); check it with `capture.calibrate` on the real 1080p picture. The agent captures at the card's highest frame rate up to 60 fps (`"framerate": "auto"`, or a number) and keeps a high-quality copy of the last 2 minutes for reading the player indicators (`"analysis": false` turns it off on a slow machine). If `capture.check` says the colours look washed out, set the PS4's RGB Range to Limited (Settings > Sound and Screen > Video Output Settings) or add `"levels": "expand"`. Also on the PS4: HDCP off (Settings > System), or the card shows nothing. Not yet: naming the scorer and reading cards.
+Settings go in a `"capture"` section of `data/config.json`, for example `{"capture": {"device": "GC311", "crop": [0, 0, 0.22, 0.18]}}`. `crop` is the part of the picture with the score display (x, y, width, height as fractions; default `[0, 0, 0.30, 0.18]`, the top-left corner); check it with `capture.calibrate` on the real 1080p picture. The agent captures at the card's highest frame rate up to 60 fps (`"framerate": "auto"`, or a number) and keeps a high-quality copy of the last 2 minutes for reading the player indicators (`"analysis": false` turns it off on a slow machine). If `capture.check` says the colours look washed out, set the PS4's RGB Range to Limited (Settings > Sound and Screen > Video Output Settings) or add `"levels": "expand"`. Also on the PS4: HDCP off (Settings > System), or the card shows nothing.
+
+**The scorer's colour from the video (optional, experimental).** Install the extras with `.venv/bin/pip install -r requirements-vision.txt` and put the YOLO model at `models/yolo/yolo11s.pt`. After each goal the agent then looks at the seconds before the clock stopped, finds who kicked the ball and reads the coloured marker above him. It fills the goal's colour only when sure, only with one of the scoring pair's colours (link both pairs' colours on /hq first), and never over a colour you tapped; /hq shows "colour from the video" on those goals. On the 720p test recording it doesn't decide any goal yet (the ball is too small for the model there); it is meant for the 1080p capture card. Turn it off with `"scorer_colour": false`. Not yet: reading cards.
 
 ### API it uses
 
@@ -135,6 +137,8 @@ Plays hundreds of simulated tournaments (every format, 2 to 20 teams) through to
 .venv/bin/python -m tests.test_capture
 .venv/bin/python -m tests.test_scorebug
 .venv/bin/python -m tests.test_frames
+.venv/bin/python -m tests.test_attribution
+.venv/bin/python -m tests.test_indicators     # needs requirements-vision.txt
 .venv/bin/python -m tests.test_schedule
 .venv/bin/python -m tests.test_consoles
 .venv/bin/python -m tests.test_undo
@@ -150,6 +154,10 @@ A whole test night through the running app (replaces the current tournament; the
 ```
 
 `test_importer` reads the nine spreadsheets from `~/Downloads` and skips if they're not there. Set `FIFA_HQ_DATA=/some/folder` to run the app on a separate data folder for testing.
+
+## Licence
+
+FIFA HQ is free software under the GNU Affero General Public License v3 (`LICENSE`). The optional scorer-colour feature uses Ultralytics YOLO, which is AGPL-3.0 too.
 
 ## Credits
 

@@ -1,0 +1,8 @@
+# Optional: naming the scorer's controller colour from the video (capture agent, macOS). AGPL-3.0 (Ultralytics).
+#   .venv/bin/pip install -r requirements-vision.txt
+# The model file goes in models/yolo/yolo11s.pt (not in git).
+numpy==1.26.4
+opencv-python-headless==4.11.0.86
+ultralytics==8.4.214
+torch==2.15.0
+torchvision==0.29.2

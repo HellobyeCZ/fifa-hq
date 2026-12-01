@@ -177,6 +177,46 @@ def test_clearing_all_links_stays_cleared():
     assert event(eid)["player"] == ""
 
 
+FOUR = {"blue": "Kuba", "red": "Petr", "yellow": "Ota", "violet": "Eva"}   # Kuba & Petr at home, Ota & Eva away
+
+
+def test_agent_colour_fills_only_an_empty_one():
+    """The capture agent's colour (from the video) never replaces one tapped by hand, and is marked as its guess."""
+    mid = setup_night()
+    links(mid, FOUR)
+    eid = goal(mid)
+    run(main.api_edit_event(eid, main.EventPatch(color_if_empty="blue")))
+    e = event(eid)
+    assert (e["color"], e["color_source"], e["player"]) == ("blue", "auto", "Kuba")
+    tapped = goal(mid, color="red")
+    run(main.api_edit_event(tapped, main.EventPatch(color_if_empty="blue")))
+    assert (event(tapped)["color"], event(tapped)["color_source"]) == ("red", "")
+    # correcting the guess by hand makes it a hand-tapped colour
+    run(main.api_edit_event(eid, main.EventPatch(color="red")))
+    assert (event(eid)["color"], event(eid)["color_source"], event(eid)["player"]) == ("red", "", "Petr")
+    ev = next(x for m in main.build_state()["matches"] if m["id"] == mid for x in m["events"] if x["id"] == eid)
+    assert ev["color_source"] == ""
+
+
+def test_agent_colour_must_belong_to_the_scoring_pair():
+    """A guess pointing at the other pair (a deflection, a defender's touch) would make a false own goal: ignored.
+    So is any guess while the match has no links: the agent can't know whose colour it is."""
+    mid = setup_night()
+    links(mid, FOUR)
+    eid = goal(mid)
+    run(main.api_edit_event(eid, main.EventPatch(color_if_empty="yellow")))
+    assert (event(eid)["color"], event(eid)["player"]) == ("", "")
+    away = goal(mid, side="away")
+    run(main.api_edit_event(away, main.EventPatch(color_if_empty="yellow")))
+    assert (event(away)["color"], event(away)["player"]) == ("yellow", "Ota")
+    assert colours.side_colours(main.conn, main.conn.execute("SELECT * FROM matches WHERE id=?", (mid,)).fetchone(),
+                                "away") == {"yellow", "violet"}
+    links(mid, {})
+    bare = goal(mid)
+    run(main.api_edit_event(bare, main.EventPatch(color_if_empty="blue")))
+    assert event(bare)["color"] == ""
+
+
 if __name__ == "__main__":
     test_check_links()
     test_colour_names_the_scorer()
@@ -191,4 +231,6 @@ if __name__ == "__main__":
     test_prefilled_links_name_goals_without_a_kickoff()
     test_typed_footballer_wins()
     test_clearing_all_links_stays_cleared()
+    test_agent_colour_fills_only_an_empty_one()
+    test_agent_colour_must_belong_to_the_scoring_pair()
     print("OK - colours")

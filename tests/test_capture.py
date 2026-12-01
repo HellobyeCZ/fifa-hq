@@ -6,10 +6,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 from capture import recorder
-from capture.agent import Agent, decide, find_fixture, orientation
+from capture.agent import Agent, decide, find_fixture, flip, orientation
 from capture.client import HQClient, HQError
 from capture.scorebug import Reading, parse
-from capture.tracker import ScoreTracker
+from capture.tracker import Goal, ScoreTracker
 
 # Real macOS Vision output from the test footage (x, y, w, h, text; y from the top), keyed by second.
 FIXTURES = {
@@ -540,7 +540,37 @@ def test_crop_option():
             pass
 
 
-TESTS += [test_crop_option, test_client_set_footballer, test_banner_job_runs_after_the_window, test_banner_reading_does_not_block_the_frame_loop]
+def frozen(t0, t1, clock, home, away, step=0.5):
+    """Readings with the clock stopped (after a goal, before the display hides)."""
+    out, t = [], t0
+    while t < t1:
+        out.append((t, R(f"{clock // 60:02d}:{clock % 60:02d}", home, away)))
+        t += step
+    return out
+
+
+def test_tracker_times_the_clock_stopping():
+    """The clock stops when the ball goes in: the shot is just before it, so the scorer's colour is looked for
+    there. A goal remembers when the stopped clock was first read (None when the clock wasn't read)."""
+    tr = ScoreTracker()
+    tr.reset(0, 0)
+    seq = steady(0, 28, 1200, 0, 0) + frozen(28, 31, 1368, 0, 0) + hidden(31, 45) + steady(45, 60, 1370, 0, 1)
+    g = feed_all(tr, seq)[0]
+    assert g.freeze == 28 and g.goal_time == 31
+    # the friendly display: the new score shows at once, the stopped clock with it
+    tr = ScoreTracker()
+    tr.reset(0, 0)
+    seq = steady(0, 28, 1200, 0, 0) + frozen(28, 34, 1368, 1, 0) + hidden(34, 45) + steady(45, 60, 1370, 1, 0)
+    g = feed_all(tr, seq)[0]
+    assert g.freeze == 28, g.freeze
+    tr = ScoreTracker()
+    tr.reset(0, 0)
+    g = feed_all(tr, steady(0, 20, 1200, 0, 0) + steady(20, 30, 1320, 1, 0))[0]   # never read stopped
+    assert g.freeze is None
+    assert flip(g).freeze is None and flip(Goal("home", 1, 0, 5.0, 3, 9.0, 4.5)).freeze == 4.5
+
+
+TESTS += [test_tracker_times_the_clock_stopping, test_crop_option, test_client_set_footballer, test_banner_job_runs_after_the_window, test_banner_reading_does_not_block_the_frame_loop]
 
 def segs_csv(d: Path, ends):
     d.mkdir(parents=True, exist_ok=True)
@@ -634,6 +664,124 @@ def test_prune_keeps_the_analysis_buffer_short():
 TESTS += [test_banner_reads_the_analysis_buffer, test_jobs_wait_for_the_analysis_buffer,
           test_prune_keeps_the_analysis_buffer_short]
 
+
+# ---------------------------------------------------------------- the scorer's colour from the video
+
+def links_match(colours=None):
+    """A live match: Kuba & Petr at home, Ota & Eva away."""
+    return {"id": 3, "home_goals": 0, "away_goals": 0, "events": [], "colours": colours or {},
+            "home": {"team": {"name": "Kuba & Petr", "code": "MCI", "players": ["Kuba", "Petr"]}},
+            "away": {"team": {"name": "Ota & Eva", "code": "ARS", "players": ["Ota", "Eva"]}}}
+
+
+def test_pair_colours():
+    from capture.agent import pair_colours
+    m = links_match({"blue": "Kuba", "red": "petr", "yellow": "Ota", "violet": "Eva"})
+    assert pair_colours(m, "home") == (("red", "blue"), ("violet", "yellow"))
+    assert pair_colours(m, "away") == (("violet", "yellow"), ("red", "blue"))
+    # one pair linked only: the other side's colours are unknown, so nothing can be told apart
+    assert pair_colours(links_match({"blue": "Kuba", "red": "Petr"}), "home") is None
+    assert pair_colours(links_match(), "home") is None
+
+
+def test_client_set_colour():
+    srv = HTTPServer(("127.0.0.1", 0), _Fake)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        HQClient(f"http://127.0.0.1:{srv.server_port}", "1234").set_colour(7, "blue")
+        assert _Fake.calls[-1] == ("PATCH", "/api/events/7", "1234", {"color_if_empty": "blue"})  # a tapped colour wins
+    finally:
+        srv.shutdown()
+
+
+class ColourHQ:
+    def __init__(self):
+        self.sent = []
+
+    def set_colour(self, event_id, colour):
+        self.sent.append((event_id, colour))
+
+    def set_footballer(self, event_id, name):
+        pass
+
+
+class FakeFinder:
+    def __init__(self, answer=("blue", "blue on the ball 3 times")):
+        self.answer, self.calls = answer, []
+
+    def colour(self, seg_dir, segments, freeze, pair, others, levels="as_tagged"):
+        self.calls.append((Path(seg_dir), freeze, pair, others, levels))
+        return self.answer
+
+
+def test_colour_job_waits_for_the_shot_and_sends_the_colour():
+    """After a goal, once the buffer reaches the clock stopping (+ a margin), the finder looks; a colour found is
+    sent as the agent's guess, none found sends nothing."""
+    from capture.agent import ColourJob
+    seg_dir = Path(tempfile.mkdtemp())
+    segs_csv(seg_dir, [100.0])
+    agent = Agent(ColourHQ(), {"hold_seconds": 3, "before": 15, "after": 8, "buffer_minutes": 5, "levels": "expand"},
+                  seg_dir, Path(tempfile.mkdtemp()), log=lambda *a: None)
+    agent.colour_finder = FakeFinder()
+    agent.colour_jobs.append(ColourJob(5, 98.0, 99.0, ("red", "blue"), ("violet", "yellow")))
+    agent.run_jobs(100)
+    agent.wait_for_banners()
+    assert agent.client.sent == [] and agent.colour_jobs          # the video reaches 100 s, the job needs 100.5 + 1
+    segs_csv(seg_dir, [100.0, 102.0])
+    agent.run_jobs(102)
+    agent.wait_for_banners()
+    assert agent.client.sent == [(5, "blue")]
+    assert agent.colour_finder.calls == [(seg_dir, 99.0, ("red", "blue"), ("violet", "yellow"), "expand")]
+    agent.colour_finder = FakeFinder((None, "no shot found"))
+    agent.colour_jobs.append(ColourJob(6, 98.0, 99.0, ("red", "blue"), ("violet", "yellow")))
+    agent.run_jobs(102, final=True)
+    assert agent.client.sent == [(5, "blue")] and not agent.colour_jobs
+
+
+def test_goal_makes_a_colour_job_only_when_it_can_tell():
+    """A colour job needs the colour links of both pairs and the finder; otherwise the goal is left for a tap."""
+    from capture.tracker import Goal as G
+    seg_dir = Path(tempfile.mkdtemp())
+
+    class HQ(ColourHQ):
+        def __init__(self, m):
+            super().__init__()
+            self.m = m
+
+        def live(self):
+            return self.m
+
+        def add_goal(self, side, minute):
+            return 11
+
+    four = {"blue": "Kuba", "red": "Petr", "yellow": "Ota", "violet": "Eva"}
+    for links, finder, made in ((four, FakeFinder(), True), ({}, FakeFinder(), False), (four, None, False)):
+        agent = Agent(HQ(links_match(links)), {"hold_seconds": 3, "before": 15, "after": 8, "buffer_minutes": 5},
+                      seg_dir, Path(tempfile.mkdtemp()), log=lambda *a: None)
+        agent.colour_finder = finder
+        agent.on_goal(G("home", 1, 0, 50.0, 10, 60.0, 52.0))
+        assert bool(agent.colour_jobs) == made, (links, finder)
+        if made:
+            j = agent.colour_jobs[0]
+            assert (j.event_id, j.freeze, j.pair, j.others) == (11, 52.0, ("red", "blue"), ("violet", "yellow"))
+
+
+def test_colour_job_keeps_its_video():
+    """A goal waiting for its colour keeps the video from 10 s before the clock stopped, in both buffers."""
+    from capture.agent import ColourJob
+    seg_dir = Path(tempfile.mkdtemp())
+    ends = [float(e) for e in range(2, 402, 2)]
+    segs_csv(seg_dir, ends)
+    segs_csv(seg_dir / "hq", ends)
+    agent = analysis_agent(seg_dir, buffer_minutes=1)
+    agent.colour_jobs.append(ColourJob(5, 248.0, 250.0, ("red", "blue"), ("violet", "yellow")))
+    agent._prune(400)
+    left = lambda d: min(float(r.split(",")[2]) for r in (d / "segs.csv").read_text().split() if (d / r.split(",")[0]).exists())
+    assert left(seg_dir) <= 242 and left(seg_dir / "hq") <= 242
+
+
+TESTS += [test_pair_colours, test_client_set_colour, test_colour_job_waits_for_the_shot_and_sends_the_colour,
+          test_goal_makes_a_colour_job_only_when_it_can_tell, test_colour_job_keeps_its_video]
 
 if __name__ == "__main__":
     for t in TESTS:

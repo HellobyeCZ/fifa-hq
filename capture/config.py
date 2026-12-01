@@ -21,6 +21,7 @@ DEFAULTS = {
     "analysis_crf": 14,         # its quality (lower is better and bigger)
     "analysis_seconds": 120,    # how much of it to keep
     "levels": "as_tagged",      # "expand" when the colours arrive washed out (see python -m capture.check)
+    "scorer_colour": True,      # find the scorer's controller colour in the video (needs requirements-vision.txt)
 }
 
 

@@ -106,6 +106,7 @@ MIGRATIONS = [
     ("events", "color", "TEXT NOT NULL DEFAULT ''"),          # controller colour of the scorer (app/colours.py)
     ("events", "footballer", "TEXT NOT NULL DEFAULT ''"),     # the in-game player who scored ("MBAPPE")
     ("events", "player_source", "TEXT NOT NULL DEFAULT ''"),  # '' typed or picked, 'color' filled from a link
+    ("events", "color_source", "TEXT NOT NULL DEFAULT ''"),   # '' tapped by hand, 'auto' the capture agent's guess
     ("matches", "colours", "TEXT NOT NULL DEFAULT ''"),       # JSON {"blue": "Kuba"}: colour links for the match
 ]
 

@@ -58,7 +58,7 @@
     if (!m.events.length) return `<p class="muted">No events yet.</p>`;
     return `<ul class="events">${m.events.map((e) => `<li>
         <span class="m">${minute(e)}</span>${icon(e.type)}
-        <span class="who">${esc(HQ.scorerLine(e) || (e.type === "goal" ? "Goal" : "Card"))}<small>${esc(sideName(m[e.side], true))}${e.source === "auto" ? ", auto" : ""}</small></span>
+        <span class="who">${esc(HQ.scorerLine(e) || (e.type === "goal" ? "Goal" : "Card"))}<small>${esc(sideName(m[e.side], true))}${e.source === "auto" ? ", auto" : ""}${e.color_source === "auto" ? ", colour from the video" : ""}</small></span>
         <span class="acts"><button class="btn btn-quiet" data-act="edit-ev" data-id="${e.id}" data-match="${m.id}">Edit</button>
         <button class="btn btn-quiet" data-act="del-ev" data-id="${e.id}" aria-label="Delete">Delete</button></span></li>`).join("")}</ul>`;
   }
