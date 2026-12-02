@@ -43,8 +43,9 @@ def track(frames, fps: float) -> None:
 
 
 def pooled_colours(frames) -> dict[int, str | None]:
-    """Each tracked footballer's marker colour from all its readings in the window: the most read colour, or None
-    when two colours were each read more than once (two footballers mixed up in one track)."""
+    """Each tracked footballer's marker colour from all its readings in the window: the colour read, or None when a
+    second colour was read too (two footballers mixed up in one track; the triangle reader measured no wrong
+    colours, so a second colour means a mix-up)."""
     counts: dict[int, Counter] = {}
     for f in frames:
         for p in f.people:
@@ -54,7 +55,7 @@ def pooled_colours(frames) -> dict[int, str | None]:
     out = {}
     for tid, c in counts.items():
         ranked = c.most_common()
-        if not ranked or (len(ranked) > 1 and ranked[1][1] > 1):
+        if len(ranked) != 1:
             out[tid] = None
         else:
             out[tid] = ranked[0][0]

@@ -51,7 +51,7 @@ def test_pooled_colour():
     assert run(["yellow", None, "yellow", None]) == "yellow"
     assert run(["yellow", None, None, None]) == "yellow"
     assert run(["yellow", "red", "yellow", "red"]) is None      # two colours each read more than once
-    assert run(["yellow", "red", "yellow", "yellow"]) == "yellow"
+    assert run(["yellow", "red", "yellow", "yellow"]) is None    # any second colour: two footballers in one track
     assert run([None, None]) is None
 
 

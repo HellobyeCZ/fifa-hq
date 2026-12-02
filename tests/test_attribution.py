@@ -239,10 +239,18 @@ def test_voter_a():
 
 def test_voter_b_order():
     pair = ("yellow", "red")
-    assert voter_b(attack(), picture(), 10, SHAPES, pair)[0] == "yellow"        # S right of P; yellow right of red
-    assert voter_b(attack(partner_at=(110.0, 20.0)), picture(), 10, SHAPES, pair)[0] == "red"
-    assert voter_b(attack(), picture(level=True), 10, SHAPES, pair)[0] is None
-    assert voter_b(attack(partner_at=(89.0, 10.0)), picture(), 10, SHAPES, pair)[0] is None   # level on the map
+    b = lambda *a: voter_b(*a, checked=True)
+    assert b(attack(), picture(), 10, SHAPES, pair)[0] == "yellow"        # S right of P; yellow right of red
+    assert b(attack(partner_at=(110.0, 20.0)), picture(), 10, SHAPES, pair)[0] == "red"
+    assert b(attack(), picture(level=True), 10, SHAPES, pair)[0] is None
+    assert b(attack(partner_at=(89.0, 10.0)), picture(), 10, SHAPES, pair)[0] is None   # level on the map
+    # until the left/right order has been checked on real frames, B doesn't vote
+    colour, why = voter_b(attack(), picture(), 10, SHAPES, pair)
+    assert colour is None and "checked" in why, why
+    # both glows must be read, be the pair's and differ (a false highlight can't be S or P)
+    assert b(attack(partner=None), picture(), 10, SHAPES, pair)[0] is None
+    assert b(attack(partner="blue"), picture(), 10, SHAPES, pair)[0] is None
+    assert b(attack(partner="yellow"), picture(), 10, SHAPES, pair)[0] is None
 
 
 def test_voter_c_needs_its_own_shot():
@@ -281,20 +289,43 @@ def test_vote():
 
 
 def test_shooter_hidden_under_the_ball():
-    """At the kick the ball cross is drawn over the shooter's dot: the pair shows one controlled dot, away from the
-    ball. The hidden one is the shooter, at the ball, with the pair's other colour."""
+    """The ball cross can hide the shooter's dot, but guessing him from the one dot shown makes A and B count the
+    same guess twice (review, 2026-12-02): hold back instead."""
     maps = [MiniMap(True, m.ball, [d for d in m.dots if d.glow != "yellow"]) for m in attack()]
-    s, p = map_shooter(maps, 10, SHAPES, ("yellow", "red"))
-    assert s.hidden and s.glow == "yellow" and (s.x, s.y) == maps[10].ball and p.glow == "red"
-    a = voter_a(maps, 10, SHAPES, ("yellow", "red"))
-    assert a[0] == "yellow" and "under the ball" in a[1], a
-    assert voter_b(maps, picture(), 10, SHAPES, ("yellow", "red"))[0] == "yellow"
-    # the one shown is at the ball itself: nobody hidden, can't tell
-    near = [MiniMap(True, m.ball, [d for d in m.dots if d.glow != "red"]) for m in attack()]
-    assert isinstance(map_shooter(near, 10, SHAPES, ("yellow", "red")), str)
+    assert isinstance(map_shooter(maps, 10, SHAPES, ("yellow", "red")), str)
+    assert voter_a(maps, 10, SHAPES, ("yellow", "red"))[0] is None
+    assert voter_b(maps, picture(), 10, SHAPES, ("yellow", "red"), checked=True)[0] is None
 
 
-TESTS += [test_shooter_hidden_under_the_ball, test_map_shot_to_either_goal, test_map_pass_then_shot_is_cut, test_map_pass_away_from_goal,
+def test_pass_then_first_time_shot_holds_back():
+    """Red passes and yellow shoots first time in nearly the same direction: one fast run from red's feet. The ball
+    passes yellow on its way to goal, so the mini-map voters hold back instead of naming the passer."""
+    maps = attack(shooter="red", partner="yellow", partner_at=(97.0, 33.0))
+    colour, why = voter_a(maps, 10, SHAPES, ("yellow", "red"))
+    assert colour is None and "passes" in why, why
+    assert voter_b(maps, picture(), 10, SHAPES, ("yellow", "red"), checked=True)[0] is None
+
+
+def test_kick_mismatch_blocks_the_vote():
+    """The picture's kick far from the mini-map's: one of the two kicks is wrong, and A and B stand on the
+    mini-map's, so nobody decides."""
+    from capture.attribution import KICK_MISMATCH
+    y, no = ("yellow", "a"), (None, "can't")
+    assert vote(y, y, (None, KICK_MISMATCH + " (0.6 s)"), no)[0] is None
+
+
+def test_shapes_are_worked_out_per_goal():
+    """No answer is kept between goals: the same four colours meet again in later matches with other kits."""
+    from capture.scorer_colour import Finder
+
+    class Bare:
+        pass
+    colour, why = Finder.decide(Bare(), [Frame(i / FPS) for i in range(5)], [MiniMap(False)] * 5, ("yellow", "red"),
+                                ("blue", "violet"))
+    assert colour is None and "mini-map" in why, why
+
+
+TESTS += [test_pass_then_first_time_shot_holds_back, test_kick_mismatch_blocks_the_vote, test_shapes_are_worked_out_per_goal, test_shooter_hidden_under_the_ball, test_map_shot_to_either_goal, test_map_pass_then_shot_is_cut, test_map_pass_away_from_goal,
           test_map_hidden_at_kick, test_pair_shapes, test_shooter_hold_backs, test_voter_a, test_voter_b_order,
           test_voter_c_needs_its_own_shot, test_voter_c_pooled_colour, test_vote]
 

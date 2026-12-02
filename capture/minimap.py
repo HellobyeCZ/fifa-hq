@@ -32,7 +32,6 @@ class Dot:
     kit: tuple[int, int, int]      # BGR median of the dot's fill
     highlighted: bool = False      # a controlled footballer
     glow: str | None = None        # the controller's colour, when it can be told
-    hidden: bool = False           # not seen: drawn under the ball cross (made up by attribution.map_shooter)
 
 
 @dataclass

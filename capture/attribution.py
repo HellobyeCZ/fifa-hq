@@ -205,6 +205,8 @@ LEVEL_M = 3.0           # m along the pitch: S and P closer than this can't be t
 LEVEL_H = 0.5           # footballer heights: the two triangles closer than this along x can't either
 KICK_AGREE = 0.3        # s: the picture's kick and the mini-map's must be this close for C to vote
 NEAR_KICK = 0.2         # s around the kick in which B reads the pair's triangles
+ORDER_CHECKED = False   # B's left/right rule not yet checked on real frames (gate in the design): B doesn't vote
+KICK_MISMATCH = "the picture's kick is far from the mini-map's"
 VOTE_BACK = 0.3         # s before the kick read by voters A and B
 KIT_MARGIN = 40.0       # BGR distance the right shape-to-pair pairing must win by
 
@@ -278,26 +280,16 @@ def pair_shapes(maps, frames, pair, others, pooled=None) -> dict | None:
 
 def map_shooter(maps, k: int, shapes: dict, pair=None):
     """(S, P) on the mini-map at frame k: the scoring pair's controlled dot nearest the ball and the other one; or
-    the reason to hold back. The ball cross is drawn over the dot of the footballer on the ball, so when the pair
-    shows one controlled dot and it isn't at the ball, the other is taken as hidden under the ball: the shooter,
-    with the pair's other colour (`Dot.hidden`)."""
-    from .minimap import Dot
+    the reason to hold back. With `pair`, both glows must be read, be the pair's and differ (a false highlight can't
+    stand in), and the ball must not pass the partner on its way to goal (a pass then a first-time shot)."""
     m = maps[k] if 0 <= k < len(maps) else None
     ball = _shown_ball(m)
     if ball is None:
         return "the mini-map isn't shown at the kick"
     mine = [d for d in m.dots if d.shape == shapes["pair"] and d.highlighted]
-    dist = lambda d: hypot(d.x - ball[0], d.y - ball[1])
-    if len(mine) == 1 and pair is not None:
-        seen = mine[0]
-        if dist(seen) <= REACH_M:
-            return "only one controlled dot of the pair, at the ball (the other unseen)"
-        if seen.glow not in pair:
-            return "only one controlled dot of the pair, its colour unread"
-        hidden = Dot(ball[0], ball[1], shapes["pair"], seen.kit, True, next(c for c in pair if c != seen.glow), hidden=True)
-        mine = [hidden, seen]
     if len(mine) != 2:
         return f"the scoring pair isn't exactly two controlled dots on the mini-map ({len(mine)} found)"
+    dist = lambda d, at=ball: hypot(d.x - at[0], d.y - at[1])
     s, p = sorted(mine, key=dist)
     if dist(s) > REACH_M:
         return "nobody of the scoring pair is at the ball on the mini-map"
@@ -306,6 +298,19 @@ def map_shooter(maps, k: int, shapes: dict, pair=None):
         return "an opponent is as close to the ball on the mini-map"
     if dist(p) <= close:
         return "the partner is about as close to the ball on the mini-map"
+    if pair is not None:
+        if s.glow not in pair or p.glow not in pair or s.glow == p.glow:
+            return "the pair's two glows aren't read as its two colours"
+        for later in maps[k + 1:]:
+            b2 = _shown_ball(later)
+            if b2 is None:
+                continue
+            for d in later.dots:
+                if (d.shape == shapes["pair"] and d.highlighted and dist(d, b2) <= REACH_M
+                        and hypot(d.x - s.x, d.y - s.y) > REACH_M):
+                    return "the ball passes the partner on its way to goal (a pass, then the shot?)"
+            if b2[0] <= GOAL_MARGIN or b2[0] >= 105.0 - GOAL_MARGIN:
+                break
     return s, p
 
 
@@ -316,25 +321,25 @@ def voter_a(maps, k: int, shapes: dict, pair, fps: float = 15.0) -> tuple[str | 
     first = map_shooter(maps, k, shapes, pair)
     if isinstance(first, str):
         return None, first
-    glows, hidden = [], False
+    glows = []
     for i in range(max(0, k - max(1, int(round(VOTE_BACK * fps)))), k + 1):
         found = map_shooter(maps, i, shapes, pair)
         if not isinstance(found, str) and found[0].glow:
             glows.append(found[0].glow)
-            hidden = hidden or found[0].hidden
     if len(glows) < 2:
         return None, "the shooter's glow wasn't read twice"
     if len(set(glows)) > 1:
         return None, f"the shooter's glow changes ({', '.join(sorted(set(glows)))})"
     if glows[0] not in pair:
         return None, f"the shooter glows {glows[0]}, not the scoring pair's"
-    if hidden:
-        return glows[0], f"the shooter is under the ball on the mini-map and his partner glows the other colour: {glows[0]}"
     return glows[0], f"the shooter glows {glows[0]} on the mini-map"
 
 
-def voter_b(maps, frames, k: int, shapes: dict, pair, fps: float = 15.0, pooled=None) -> tuple[str | None, str]:
+def voter_b(maps, frames, k: int, shapes: dict, pair, fps: float = 15.0, pooled=None,
+            checked: bool = ORDER_CHECKED) -> tuple[str | None, str]:
     """B: the shooter's side of his partner on the mini-map, matched to the pair's two triangles in the picture."""
+    if not checked:
+        return None, "the left/right order isn't checked on real frames yet"
     if not shapes:
         return None, "which shape is which pair is unclear"
     found = map_shooter(maps, k, shapes, pair)
@@ -376,7 +381,7 @@ def voter_c(frames, fps: float, pair, others, k: int | None, pooled=None) -> tup
     if not own:
         return None, "no shot in the picture"
     if k is not None and abs(own[0] - k) > KICK_AGREE * fps:
-        return None, f"the picture's kick is {abs(own[0] - k) / fps:.1f} s from the mini-map's"
+        return None, f"{KICK_MISMATCH} ({abs(own[0] - k) / fps:.1f} s)"
     return decide(pooled_frames, fps, pair, others)
 
 
@@ -396,7 +401,10 @@ def voter_d(maps, k: int, shapes: dict, pair) -> tuple[str | None, str]:
 def vote(a, b, c, d) -> tuple[str | None, str]:
     """Two of A, B, C naming the same colour and none naming the other decides; D is only logged."""
     said = [v[0] for v in (a, b, c) if v[0]]
-    why = "; ".join(f"{name}: {v[0] or 'can\'t tell'} ({v[1]})" for name, v in zip("ABCD", (a, b, c, d)))
+    cant = "can't tell"   # not inside the f-string: Python 3.10 and 3.11 refuse a backslash there
+    why = "; ".join(f"{name}: {v[0] or cant} ({v[1]})" for name, v in zip("ABCD", (a, b, c, d)))
+    if c[1].startswith(KICK_MISMATCH):
+        return None, "the picture's kick and the mini-map's disagree. " + why
     if len(said) >= 2 and len(set(said)) == 1:
         return said[0], f"{len(said)} voters agree. {why}"
     return None, ("the voters disagree. " if len(set(said)) > 1 else "fewer than two voters. ") + why

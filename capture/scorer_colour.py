@@ -84,7 +84,6 @@ class Finder:
         self.model = YOLO(str(model))
         self.imgsz = imgsz
         self.device = "mps" if torch.backends.mps.is_available() else "cpu"
-        self._shapes: dict = {}   # (pair, others) -> which mini-map shape is which pair, once known
 
     def detect(self, img, t: float) -> attribution.Frame:
         """One picture (BGR array) as footballers with their markers and ball candidates, in frame heights."""
@@ -116,10 +115,7 @@ class Finder:
         """The vote over one goal's readings."""
         tracking.track(seen, fps)
         pooled = tracking.pooled_colours(seen)
-        key = (tuple(pair), tuple(others))
-        shapes = self._shapes.get(key) or attribution.pair_shapes(maps, seen, pair, others, pooled)
-        if shapes:
-            self._shapes[key] = shapes
+        shapes = attribution.pair_shapes(maps, seen, pair, others, pooled)   # per goal: kits change between matches
         k = attribution.map_shot(maps, fps)
         if k is None:
             why = "the mini-map isn't shown" if not any(m.shown for m in maps) else "no shot on the mini-map"
