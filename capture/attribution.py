@@ -22,6 +22,7 @@ STRAIGHT = 45        # degrees: a flying ball keeps its direction from one step 
 class Person:
     box: tuple[float, float, float, float]   # x0, y0, x1, y1 in frame heights
     colour: str | None = None                # the marker above his head, if any
+    track: int = -1                          # the same footballer across frames (capture.tracking), -1 until tracked
 
     @property
     def feet(self):
