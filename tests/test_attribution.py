@@ -145,6 +145,146 @@ TESTS = [test_track_follows_one_ball, test_track_rejects_a_teleport, test_track_
          test_no_decision_without_a_scoring_pair_marker, test_no_decision_on_a_single_sighting,
          test_no_decision_without_a_shot]
 
+# ---------------------------------------------------------------- the vote: mini-map and picture voters
+from capture.attribution import (map_shooter, map_shot, pair_shapes, vote, voter_a, voter_b, voter_c,  # noqa: E402
+                                 voter_d)
+from capture.minimap import Dot, MiniMap  # noqa: E402
+
+WHITE, NAVY = (250, 250, 250), (90, 40, 30)
+SHAPES = {"pair": "circle", "others": "triangle"}
+
+
+def attack(shooter="yellow", partner="red", partner_at=(70.0, 20.0), opponent_at=(97.0, 44.0), turn=False,
+           to_goal=True, hidden_from=None, n=20, kick=10):
+    """Mini-maps of an attack to the right goal: the ball dribbled slowly (6.7 m/s) by the shooter to (90, 32),
+    then shot at 30 m/s; the partner elsewhere, an opponent around."""
+    maps = []
+    for i in range(n):
+        if i <= kick:
+            ball = (86.0 + 0.4 * i, 30.0 + 0.2 * i)                 # 6.7 m/s
+            if turn and i > kick - 4:      # a pass across, then the shot
+                ball = (90.0, 30.0 + 2.0 * (kick - i))
+        else:
+            j = i - kick
+            end = (105.0, 34.0) if to_goal else (88.0, 6.0)
+            ball = (90.0 + (end[0] - 90.0) * min(1, j / 7), 32.0 + (end[1] - 32.0) * min(1, j / 7))
+        s_at = (min(ball[0], 90.0) - 0.5, min(ball[1], 32.0) + 0.5) if i <= kick else (89.5, 32.5)
+        dots = [Dot(*s_at, "circle", WHITE, True, shooter), Dot(*partner_at, "circle", WHITE, True, partner),
+                Dot(60.0, 50.0, "circle", WHITE), Dot(*opponent_at, "triangle", NAVY), Dot(40.0, 30.0, "triangle", NAVY)]
+        shown = hidden_from is None or i < hidden_from
+        maps.append(MiniMap(shown, ball if shown else None, dots if shown else []))
+    return maps
+
+
+def picture(left="red", right="yellow", n=20, kit=WHITE, level=False):
+    """Picture frames: the scoring pair's two footballers (tracked, triangles read), red on the left."""
+    out = []
+    for i in range(n):
+        a = Person((0.28, 0.40, 0.32, 0.47), left, track=1, kit=kit)
+        b = Person((0.29 if level else 0.58, 0.42, 0.33 if level else 0.62, 0.49), right, track=2, kit=kit)
+        o = Person((0.80, 0.40, 0.84, 0.47), "blue", track=3, kit=NAVY)
+        out.append(Frame(i / FPS, [a, b, o]))
+    return out
+
+
+def test_map_shot_to_either_goal():
+    assert map_shot(attack(), FPS) == 10
+    mirrored = [MiniMap(m.shown, (105 - m.ball[0], m.ball[1]), m.dots) for m in attack()]
+    assert map_shot(mirrored, FPS) == 10
+
+
+def test_map_pass_then_shot_is_cut():
+    """A pass across (the ball moving down the pitch) and then the shot: the shot starts at the turn."""
+    k = map_shot(attack(turn=True), FPS)
+    assert k is not None and k >= 9, k
+
+
+def test_map_pass_away_from_goal():
+    assert map_shot(attack(to_goal=False), FPS) is None
+
+
+def test_map_hidden_at_kick():
+    assert map_shot(attack(hidden_from=8), FPS) is None
+
+
+def test_pair_shapes():
+    assert pair_shapes(attack(), picture(), ("yellow", "red"), ("blue", "violet")) == SHAPES
+    grey = (120, 120, 120)
+    maps = [MiniMap(True, m.ball, [Dot(d.x, d.y, d.shape, grey, d.highlighted, d.glow) for d in m.dots]) for m in attack()]
+    assert pair_shapes(maps, picture(kit=grey), ("yellow", "red"), ("blue", "violet")) is None
+
+
+def test_shooter_hold_backs():
+    maps = attack()
+    s, p = map_shooter(maps, 10, SHAPES)
+    assert (s.glow, p.glow) == ("yellow", "red")
+    why = map_shooter(attack(opponent_at=(90.2, 32.2)), 10, SHAPES)
+    assert isinstance(why, str) and "opponent" in why, why
+    why = map_shooter(attack(partner_at=(90.8, 31.0)), 10, SHAPES)
+    assert isinstance(why, str) and "partner" in why, why
+    far = [MiniMap(m.shown, (m.ball[0], m.ball[1] + 20), m.dots) for m in maps]
+    why = map_shooter(far, 10, SHAPES)
+    assert isinstance(why, str) and "nobody" in why, why
+    three = [MiniMap(True, m.ball, m.dots + [Dot(50.0, 10.0, "circle", WHITE, True, "yellow")]) for m in maps]
+    why = map_shooter(three, 10, SHAPES)
+    assert isinstance(why, str) and "two" in why, why
+
+
+def test_voter_a():
+    assert voter_a(attack(), 10, SHAPES, ("yellow", "red"))[0] == "yellow"
+    assert voter_a(attack(shooter="red", partner="yellow"), 10, SHAPES, ("yellow", "red"))[0] == "red"
+    assert voter_a(attack(shooter=None), 10, SHAPES, ("yellow", "red"))[0] is None
+    assert voter_a(attack(), 10, {"pair": "triangle", "others": "circle"}, ("yellow", "red"))[0] is None
+
+
+def test_voter_b_order():
+    pair = ("yellow", "red")
+    assert voter_b(attack(), picture(), 10, SHAPES, pair)[0] == "yellow"        # S right of P; yellow right of red
+    assert voter_b(attack(partner_at=(110.0, 20.0)), picture(), 10, SHAPES, pair)[0] == "red"
+    assert voter_b(attack(), picture(level=True), 10, SHAPES, pair)[0] is None
+    assert voter_b(attack(partner_at=(89.0, 10.0)), picture(), 10, SHAPES, pair)[0] is None   # level on the map
+
+
+def test_voter_c_needs_its_own_shot():
+    pair, others = ("yellow", "red"), ("blue", "violet")
+    frames = scene("yellow")
+    for f in frames:
+        for p in f.people:
+            p.track = {"yellow": 1, "violet": 2, None: 3}[p.colour]
+    assert voter_c(frames, FPS, pair, others, 10)[0] == "yellow"
+    assert voter_c(frames, FPS, pair, others, 18)[0] is None        # the picture's kick 0.5 s from the mini-map's
+    still = frames_with([(0.5 + 0.01 * i, 0.5) for i in range(25)], lambda i: [person(0.5 + 0.01 * i, 0.505, "yellow")])
+    colour, why = voter_c(still, FPS, pair, others, 10)
+    assert colour is None and "shot" in why, why
+
+
+def test_voter_c_pooled_colour():
+    """The shooter's triangle read in one frame only: the tracked footballer still carries it in every frame."""
+    pair, others = ("yellow", "red"), ("blue", "violet")
+    frames = scene("yellow", shooter_from=10)
+    for f in frames:
+        for p in f.people:
+            p.track = 3 if p.box[0] < 0.3 else 1
+    assert decide(frames, FPS, pair, others)[0] is None          # per frame: seen once
+    assert voter_c(frames, FPS, pair, others, 10)[0] == "yellow"
+
+
+def test_vote():
+    y, r, no = ("yellow", "a"), ("red", "b"), (None, "can't")
+    assert vote(y, y, no, no)[0] == "yellow"
+    assert vote(no, y, y, r)[0] == "yellow"            # D never counts, not even against
+    assert vote(y, no, r, no)[0] is None                # disagreement
+    assert vote(no, no, y, y)[0] is None                # C alone (D doesn't count)
+    assert vote(y, y, r, no)[0] is None
+    why = vote(y, y, no, r)[1]
+    assert all(f"{k}: " in why for k in "ABCD"), why
+
+
+TESTS += [test_map_shot_to_either_goal, test_map_pass_then_shot_is_cut, test_map_pass_away_from_goal,
+          test_map_hidden_at_kick, test_pair_shapes, test_shooter_hold_backs, test_voter_a, test_voter_b_order,
+          test_voter_c_needs_its_own_shot, test_voter_c_pooled_colour, test_vote]
+
+
 if __name__ == "__main__":
     for t in TESTS:
         t()

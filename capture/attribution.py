@@ -4,7 +4,7 @@ on the ball, and decide only when the clues agree (a wrong colour is worse than 
 Positions are in frame heights (x / H, y / H) so the thresholds hold at 720p and 1080p; reach around a footballer
 is in units of his own box height. All thresholds were fixed before measuring (2026-11-30), not tuned on goals.
 Pure Python: no model or video here (`capture/scorer_colour.py` feeds it)."""
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from math import atan2, degrees, hypot
 
 MAX_SPEED = 4.0      # frame heights per second: no shot on screen is faster
@@ -23,6 +23,7 @@ class Person:
     box: tuple[float, float, float, float]   # x0, y0, x1, y1 in frame heights
     colour: str | None = None                # the marker above his head, if any
     track: int = -1                          # the same footballer across frames (capture.tracking), -1 until tracked
+    kit: tuple | None = None                 # BGR median of his shirt (capture.scorer_colour), for shape-to-pair
 
     @property
     def feet(self):
@@ -182,3 +183,206 @@ def _line_colour(frames, track, k, v, fps):
         if near:
             return near[0][1].colour
     return None
+
+
+
+# ---------------------------------------------------------------- the vote: mini-map and picture voters
+#
+# Four voters each say a colour (one of the scoring pair's two) or can't tell; a colour is written only when two of
+# A, B, C agree and none says the other (spec: docs/superpowers/specs/2026-12-02-scorer-colour-voting-design.md).
+# Mini-map values are in pitch metres; the speeds come from the spike on the 720p final (dribbles 3-11 m/s,
+# shots 16-32 m/s on the mini-map).
+
+MAP_SHOT_SPEED = 14.0   # m/s on the mini-map: faster than any dribble measured, slower than every shot
+MAP_SHOT_MIN = 0.2      # seconds the run must last
+MAP_GAP = 0.3           # seconds the cross may be unseen inside a run
+MAP_TURN = 45           # degrees: a pass then the shot are two runs
+GOAL_MARGIN = 4.0       # m: the run ends this close to a goal line, inside the goal width (7.32 m) plus this
+REACH_M = 4.0           # m: the shooter's dot within this of the ball at the kick
+CLOSE_RATIO = 1.5       # another dot within 1.5 x the shooter's distance (+ CLOSE_SLACK) is "as close"
+CLOSE_SLACK = 1.0       # m: dots wobble about a metre
+LEVEL_M = 3.0           # m along the pitch: S and P closer than this can't be told left from right
+LEVEL_H = 0.5           # footballer heights: the two triangles closer than this along x can't either
+KICK_AGREE = 0.3        # s: the picture's kick and the mini-map's must be this close for C to vote
+NEAR_KICK = 0.2         # s around the kick in which B reads the pair's triangles
+VOTE_BACK = 0.3         # s before the kick read by voters A and B
+KIT_MARGIN = 40.0       # BGR distance the right shape-to-pair pairing must win by
+
+
+def _shown_ball(m):
+    return m.ball if m is not None and m.shown and m.ball is not None else None
+
+
+def map_shot(maps, fps: float) -> int | None:
+    """The kick on the mini-map: the start of the last fast, straight run of the ball that ends at a goal mouth."""
+    pts = [(i, _shown_ball(m)) for i, m in enumerate(maps) if _shown_ball(m)]
+    steps = []
+    for (i0, a), (i1, b) in zip(pts, pts[1:]):
+        if (i1 - i0) / fps > MAP_GAP:
+            steps.append(None)
+            continue
+        steps.append((i0, i1, a, b, hypot(b[0] - a[0], b[1] - a[1]) * fps / (i1 - i0)))
+    runs, cur = [], []
+    for st in steps:
+        ok = st is not None and st[4] >= MAP_SHOT_SPEED
+        if ok and cur:
+            h0 = degrees(atan2(cur[-1][3][1] - cur[-1][2][1], cur[-1][3][0] - cur[-1][2][0]))
+            h1 = degrees(atan2(st[3][1] - st[2][1], st[3][0] - st[2][0]))
+            if abs((h1 - h0 + 180) % 360 - 180) > MAP_TURN:
+                runs.append(cur)
+                cur = []
+        if ok:
+            cur.append(st)
+        elif cur:
+            runs.append(cur)
+            cur = []
+    if cur:
+        runs.append(cur)
+    for run in reversed(runs):
+        if (run[-1][1] - run[0][0]) / fps < MAP_SHOT_MIN:
+            continue
+        ex, ey = run[-1][3]
+        if (ex <= GOAL_MARGIN or ex >= 105.0 - GOAL_MARGIN) and abs(ey - 34.0) <= 3.66 + GOAL_MARGIN:
+            return run[0][0]
+    return None
+
+
+def _colour_of(p, pooled):
+    return pooled.get(p.track, p.colour) if pooled is not None and p.track >= 0 else p.colour
+
+
+def _kit_distance(a, b):
+    return sum((x - y) ** 2 for x, y in zip(a, b)) ** 0.5
+
+
+def pair_shapes(maps, frames, pair, others, pooled=None) -> dict | None:
+    """Which mini-map shape is the scoring pair's: the shape whose dots' colour is nearer the kit under the pair's
+    triangles in the picture (and the other shape nearer the other pair's), by a clear margin; None if unclear."""
+    def median(cols):
+        cols = sorted(cols)
+        return tuple(sorted(c[i] for c in cols)[len(cols) // 2] for i in range(3)) if cols else None
+    shape_kit = {sh: median([d.kit for m in maps if m and m.shown for d in m.dots if d.shape == sh])
+                 for sh in ("circle", "triangle")}
+    side_kit = {}
+    for name, colours in (("pair", pair), ("others", others)):
+        side_kit[name] = median([p.kit for f in frames for p in f.people
+                                 if p.kit is not None and _colour_of(p, pooled) in colours])
+    if None in shape_kit.values() or None in side_kit.values():
+        return None
+    straight = _kit_distance(shape_kit["circle"], side_kit["pair"]) + _kit_distance(shape_kit["triangle"], side_kit["others"])
+    swapped = _kit_distance(shape_kit["triangle"], side_kit["pair"]) + _kit_distance(shape_kit["circle"], side_kit["others"])
+    if abs(straight - swapped) < KIT_MARGIN:
+        return None
+    return {"pair": "circle", "others": "triangle"} if straight < swapped else {"pair": "triangle", "others": "circle"}
+
+
+def map_shooter(maps, k: int, shapes: dict):
+    """(S, P) on the mini-map at frame k: the scoring pair's controlled dot nearest the ball and the other one; or
+    the reason to hold back."""
+    m = maps[k] if 0 <= k < len(maps) else None
+    ball = _shown_ball(m)
+    if ball is None:
+        return "the mini-map isn't shown at the kick"
+    mine = [d for d in m.dots if d.shape == shapes["pair"] and d.highlighted]
+    if len(mine) != 2:
+        return f"the scoring pair isn't exactly two controlled dots on the mini-map ({len(mine)} found)"
+    dist = lambda d: hypot(d.x - ball[0], d.y - ball[1])
+    s, p = sorted(mine, key=dist)
+    if dist(s) > REACH_M:
+        return "nobody of the scoring pair is at the ball on the mini-map"
+    close = CLOSE_RATIO * dist(s) + CLOSE_SLACK
+    if any(d.shape == shapes["others"] and dist(d) <= close for d in m.dots):
+        return "an opponent is as close to the ball on the mini-map"
+    if dist(p) <= close:
+        return "the partner is about as close to the ball on the mini-map"
+    return s, p
+
+
+def voter_a(maps, k: int, shapes: dict, pair, fps: float = 15.0) -> tuple[str | None, str]:
+    """A: the glow of the shooter's dot on the mini-map, in the frames up to the kick."""
+    if not shapes:
+        return None, "which shape is which pair is unclear"
+    first = map_shooter(maps, k, shapes)
+    if isinstance(first, str):
+        return None, first
+    glows = []
+    for i in range(max(0, k - max(1, int(round(VOTE_BACK * fps)))), k + 1):
+        found = map_shooter(maps, i, shapes)
+        if not isinstance(found, str) and found[0].glow:
+            glows.append(found[0].glow)
+    if len(glows) < 2:
+        return None, "the shooter's glow wasn't read twice"
+    if len(set(glows)) > 1:
+        return None, f"the shooter's glow changes ({', '.join(sorted(set(glows)))})"
+    if glows[0] not in pair:
+        return None, f"the shooter glows {glows[0]}, not the scoring pair's"
+    return glows[0], f"the shooter glows {glows[0]} on the mini-map"
+
+
+def voter_b(maps, frames, k: int, shapes: dict, pair, fps: float = 15.0, pooled=None) -> tuple[str | None, str]:
+    """B: the shooter's side of his partner on the mini-map, matched to the pair's two triangles in the picture."""
+    if not shapes:
+        return None, "which shape is which pair is unclear"
+    found = map_shooter(maps, k, shapes)
+    if isinstance(found, str):
+        return None, found
+    s, p = found
+    if abs(s.x - p.x) < LEVEL_M:
+        return None, "the shooter and his partner are level on the mini-map"
+    if pooled is None:
+        from .tracking import pooled_colours
+        pooled = pooled_colours(frames)
+    w = int(round(NEAR_KICK * fps))
+    near = range(max(0, k - w), min(len(frames), k + w + 1))
+    xs, hs = {}, []
+    for i in near:
+        for person in frames[i].people:
+            c = _colour_of(person, pooled)
+            if c in pair:
+                xs.setdefault(c, []).append(person.feet[0])
+                hs.append(person.height)
+    if len(xs) < 2:
+        return None, "only one of the pair's triangles is in the picture at the kick"
+    mid = {c: sorted(v)[len(v) // 2] for c, v in xs.items()}
+    (lc, lx), (rc, rx) = sorted(mid.items(), key=lambda kv: kv[1])
+    if rx - lx < LEVEL_H * (sorted(hs)[len(hs) // 2]):
+        return None, "the pair's two triangles are level in the picture"
+    colour = rc if s.x > p.x else lc
+    return colour, f"{colour} is on the shooter's side ({'right' if s.x > p.x else 'left'}) in the picture"
+
+
+def voter_c(frames, fps: float, pair, others, k: int | None, pooled=None) -> tuple[str | None, str]:
+    """C: stage 2's picture kick, with each tracked footballer's pooled marker colour; only with the picture's own
+    shot, and within KICK_AGREE of the mini-map's kick when there is one."""
+    if pooled is None:
+        from .tracking import pooled_colours
+        pooled = pooled_colours(frames)
+    pooled_frames = [replace(f, people=[replace(p, colour=_colour_of(p, pooled)) for p in f.people]) for f in frames]
+    own = shot(ball_track(pooled_frames, fps), fps)
+    if not own:
+        return None, "no shot in the picture"
+    if k is not None and abs(own[0] - k) > KICK_AGREE * fps:
+        return None, f"the picture's kick is {abs(own[0] - k) / fps:.1f} s from the mini-map's"
+    return decide(pooled_frames, fps, pair, others)
+
+
+def voter_d(maps, k: int, shapes: dict, pair) -> tuple[str | None, str]:
+    """D (logged only): of the pair's two controlled dots, the one nearer the attacked goal."""
+    if not shapes or not (0 <= k < len(maps)) or _shown_ball(maps[k]) is None:
+        return None, "no mini-map at the kick"
+    later = [_shown_ball(m) for m in maps[k:] if _shown_ball(m)]
+    goal_x = 105.0 if later[-1][0] >= 52.5 else 0.0
+    mine = [d for d in maps[k].dots if d.shape == shapes["pair"] and d.highlighted and d.glow in pair]
+    if len(mine) != 2 or mine[0].glow == mine[1].glow:
+        return None, "the pair's two glows aren't both read"
+    nearer = min(mine, key=lambda d: abs(d.x - goal_x))
+    return nearer.glow, f"{nearer.glow} is nearer the attacked goal"
+
+
+def vote(a, b, c, d) -> tuple[str | None, str]:
+    """Two of A, B, C naming the same colour and none naming the other decides; D is only logged."""
+    said = [v[0] for v in (a, b, c) if v[0]]
+    why = "; ".join(f"{name}: {v[0] or 'can\'t tell'} ({v[1]})" for name, v in zip("ABCD", (a, b, c, d)))
+    if len(said) >= 2 and len(set(said)) == 1:
+        return said[0], f"{len(said)} voters agree. {why}"
+    return None, ("the voters disagree. " if len(set(said)) > 1 else "fewer than two voters. ") + why

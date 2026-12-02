@@ -9,9 +9,6 @@ Values measured on the 720p 2v2 final (2026-12-01/02), the mini-map crop being 2
 the crop's width."""
 from dataclasses import dataclass, field
 
-import cv2
-import numpy as np
-
 RADAR = (0.414, 0.785, 0.586, 0.981)            # the mini-map on screen, fractions (x0, y0, x1, y1)
 PITCH = (12.5 / 221, 12 / 141, 207.5 / 221, 117.5 / 141)   # the darker pitch box inside the crop (measured)
 LENGTH, WIDTH = 105.0, 68.0                      # metres
@@ -71,6 +68,8 @@ def _glow(hue: float) -> str | None:
 
 def read(frame) -> MiniMap:
     """The mini-map in a full BGR frame."""
+    import cv2   # the vision extras; the dataclasses above import without them
+    import numpy as np
     x0, y0, x1, y1 = crop_box(frame.shape[1], frame.shape[0])
     crop = frame[y0:y1, x0:x1]
     ch, cw = crop.shape[:2]
