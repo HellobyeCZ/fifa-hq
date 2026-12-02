@@ -144,7 +144,23 @@ def test_white_ball():
     assert scorer_colour.looks_white(big, 300, 300) and not scorer_colour.looks_white(big, 500, 500)
 
 
-TESTS = [test_white_ball, test_reads_each_colour, test_no_marker, test_ignores_things_that_are_not_the_triangle, test_reads_the_tiny_720p_marker,
+def test_kit_colour():
+    """The shirt colour under a footballer's triangle (for telling which mini-map shape is which pair): the upper
+    half of his box, the grass around him left out."""
+    from capture import scorer_colour
+    img = pitch()
+    box = footballer(img, 200, 200, kit=(235, 235, 235))      # a narrow white footballer in a wider box
+    wide = (box[0] - 8, box[1], box[2] + 8, box[3])
+    kit = scorer_colour.kit_colour(img, wide)
+    assert all(c > 200 for c in kit), kit
+    img = pitch()
+    box = footballer(img, 200, 200, kit=(110, 40, 30))        # navy
+    kit = scorer_colour.kit_colour(img, (box[0] - 8, box[1], box[2] + 8, box[3]))
+    assert kit[0] > kit[2] + 40 and max(kit) < 160, kit
+    assert scorer_colour.kit_colour(pitch(), (100, 100, 120, 160)) is None     # only grass
+
+
+TESTS = [test_kit_colour, test_white_ball, test_reads_each_colour, test_no_marker, test_ignores_things_that_are_not_the_triangle, test_reads_the_tiny_720p_marker,
          test_not_another_footballers_marker, test_not_a_letter_on_a_board, test_scales_with_the_footballer]
 
 if __name__ == "__main__":

@@ -1,11 +1,13 @@
-"""The scorer's controller colour from the video of a goal: YOLO finds the footballers and the ball in each frame,
-`indicators` reads the marker above each footballer, `attribution.decide` follows the ball to the kick and decides
-(or says why not). Needs requirements-vision.txt and the model file; `available()` says whether it can run.
+"""The scorer's controller colour from the video of a goal, by a vote (`attribution.vote`). Per frame: YOLO finds the
+footballers and the ball, `indicators` reads the marker above each footballer and `kit_colour` his shirt,
+`minimap.read` reads the game's mini-map; `tracking` follows the footballers across the window. Voters A and B
+use the mini-map's shot and shooter, C the picture's own kick (stage 2), D is logged only. Needs
+requirements-vision.txt and the model file; `available()` says whether it can run.
 
 Ultralytics YOLO is AGPL-3.0, like this project."""
 from pathlib import Path
 
-from . import attribution, frames as framesmod
+from . import attribution, frames as framesmod, minimap, tracking
 
 ROOT = Path(__file__).resolve().parent.parent
 MODEL = ROOT / "models" / "yolo" / "yolo11s.pt"
@@ -50,6 +52,24 @@ def available(model: Path = MODEL) -> str | None:
     return None
 
 
+def kit_colour(img, box) -> tuple[int, int, int] | None:
+    """A footballer's shirt colour: the BGR median of the upper half of his box (pixels), grass left out; None when
+    it's nearly all grass."""
+    import cv2
+    import numpy as np
+    x0, y0, x1, y1 = (int(round(v)) for v in box)
+    x0, y0 = max(0, x0), max(0, y0)
+    top = img[y0:max(y0 + 1, (y0 + y1) // 2), x0:x1]
+    if top.size == 0:
+        return None
+    hsv = cv2.cvtColor(top, cv2.COLOR_BGR2HSV)
+    grass = (hsv[..., 0] >= 35) & (hsv[..., 0] <= 65) & (hsv[..., 1] > 60)
+    shirt = top[~grass]
+    if len(shirt) < 0.15 * grass.size:
+        return None
+    return tuple(int(c) for c in np.median(shirt, axis=0))
+
+
 def on_pitch(cx: float, cy: float, w: int, h: int) -> bool:
     if not PITCH[0] * h <= cy <= PITCH[1] * h:
         return False
@@ -64,6 +84,7 @@ class Finder:
         self.model = YOLO(str(model))
         self.imgsz = imgsz
         self.device = "mps" if torch.backends.mps.is_available() else "cpu"
+        self._shapes: dict = {}   # (pair, others) -> which mini-map shape is which pair, once known
 
     def detect(self, img, t: float) -> attribution.Frame:
         """One picture (BGR array) as footballers with their markers and ball candidates, in frame heights."""
@@ -79,14 +100,36 @@ class Finder:
             if int(c) == 32 and x1 - x0 <= BALL_MAX_W * w and looks_white(img, cx, cy):
                 f.balls.append((cx / h, cy / h, p))
             elif int(c) == 0 and p >= 0.25 and y1 - y0 <= PERSON_MAX_H * h:
-                f.people.append(attribution.Person((x0 / h, y0 / h, x1 / h, y1 / h), indicators.marker(img, b)))
+                f.people.append(attribution.Person((x0 / h, y0 / h, x1 / h, y1 / h), indicators.marker(img, b),
+                                                   kit=kit_colour(img, b)))
         return f
 
     def frames(self, pictures, size, t0: float, fps: float = FPS):
+        """(picture readings, mini-map) per frame."""
         import numpy as np
         w, h = size
         for i, buf in enumerate(pictures):
-            yield self.detect(np.frombuffer(buf, np.uint8).reshape(h, w, 3), t0 + i / fps)
+            img = np.frombuffer(buf, np.uint8).reshape(h, w, 3)
+            yield self.detect(img, t0 + i / fps), minimap.read(img)
+
+    def decide(self, seen, maps, pair, others, fps: float = FPS):
+        """The vote over one goal's readings."""
+        tracking.track(seen, fps)
+        pooled = tracking.pooled_colours(seen)
+        key = (tuple(pair), tuple(others))
+        shapes = self._shapes.get(key) or attribution.pair_shapes(maps, seen, pair, others, pooled)
+        if shapes:
+            self._shapes[key] = shapes
+        k = attribution.map_shot(maps, fps)
+        if k is None:
+            why = "the mini-map isn't shown" if not any(m.shown for m in maps) else "no shot on the mini-map"
+            a = b = d = (None, why)
+        else:
+            a = attribution.voter_a(maps, k, shapes, pair, fps)
+            b = attribution.voter_b(maps, seen, k, shapes, pair, fps, pooled)
+            d = attribution.voter_d(maps, k, shapes, pair)
+        c = attribution.voter_c(seen, fps, pair, others, k, pooled)
+        return attribution.vote(a, b, c, d)
 
     def colour(self, seg_dir, segments, freeze: float | None, pair, others, levels: str = "as_tagged"):
         """(colour or None, why) for the goal whose clock stopped at `freeze` (stream seconds), in the buffered
@@ -100,7 +143,7 @@ class Finder:
         size = framesmod.picture_size(Path(seg_dir) / chosen[0][0])
         pictures = framesmod.window(seg_dir, segments, start, end, fps=FPS, size=size, levels=levels)
         try:
-            seen = list(self.frames(pictures, size, start))
+            read = list(self.frames(pictures, size, start))
         finally:
             pictures.close()
-        return attribution.decide(seen, FPS, pair, others)
+        return self.decide([r[0] for r in read], [r[1] for r in read], pair, others)

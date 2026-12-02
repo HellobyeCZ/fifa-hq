@@ -280,7 +280,21 @@ def test_vote():
     assert all(f"{k}: " in why for k in "ABCD"), why
 
 
-TESTS += [test_map_shot_to_either_goal, test_map_pass_then_shot_is_cut, test_map_pass_away_from_goal,
+def test_shooter_hidden_under_the_ball():
+    """At the kick the ball cross is drawn over the shooter's dot: the pair shows one controlled dot, away from the
+    ball. The hidden one is the shooter, at the ball, with the pair's other colour."""
+    maps = [MiniMap(True, m.ball, [d for d in m.dots if d.glow != "yellow"]) for m in attack()]
+    s, p = map_shooter(maps, 10, SHAPES, ("yellow", "red"))
+    assert s.hidden and s.glow == "yellow" and (s.x, s.y) == maps[10].ball and p.glow == "red"
+    a = voter_a(maps, 10, SHAPES, ("yellow", "red"))
+    assert a[0] == "yellow" and "under the ball" in a[1], a
+    assert voter_b(maps, picture(), 10, SHAPES, ("yellow", "red"))[0] == "yellow"
+    # the one shown is at the ball itself: nobody hidden, can't tell
+    near = [MiniMap(True, m.ball, [d for d in m.dots if d.glow != "red"]) for m in attack()]
+    assert isinstance(map_shooter(near, 10, SHAPES, ("yellow", "red")), str)
+
+
+TESTS += [test_shooter_hidden_under_the_ball, test_map_shot_to_either_goal, test_map_pass_then_shot_is_cut, test_map_pass_away_from_goal,
           test_map_hidden_at_kick, test_pair_shapes, test_shooter_hold_backs, test_voter_a, test_voter_b_order,
           test_voter_c_needs_its_own_shot, test_voter_c_pooled_colour, test_vote]
 

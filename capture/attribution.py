@@ -276,17 +276,28 @@ def pair_shapes(maps, frames, pair, others, pooled=None) -> dict | None:
     return {"pair": "circle", "others": "triangle"} if straight < swapped else {"pair": "triangle", "others": "circle"}
 
 
-def map_shooter(maps, k: int, shapes: dict):
+def map_shooter(maps, k: int, shapes: dict, pair=None):
     """(S, P) on the mini-map at frame k: the scoring pair's controlled dot nearest the ball and the other one; or
-    the reason to hold back."""
+    the reason to hold back. The ball cross is drawn over the dot of the footballer on the ball, so when the pair
+    shows one controlled dot and it isn't at the ball, the other is taken as hidden under the ball: the shooter,
+    with the pair's other colour (`Dot.hidden`)."""
+    from .minimap import Dot
     m = maps[k] if 0 <= k < len(maps) else None
     ball = _shown_ball(m)
     if ball is None:
         return "the mini-map isn't shown at the kick"
     mine = [d for d in m.dots if d.shape == shapes["pair"] and d.highlighted]
+    dist = lambda d: hypot(d.x - ball[0], d.y - ball[1])
+    if len(mine) == 1 and pair is not None:
+        seen = mine[0]
+        if dist(seen) <= REACH_M:
+            return "only one controlled dot of the pair, at the ball (the other unseen)"
+        if seen.glow not in pair:
+            return "only one controlled dot of the pair, its colour unread"
+        hidden = Dot(ball[0], ball[1], shapes["pair"], seen.kit, True, next(c for c in pair if c != seen.glow), hidden=True)
+        mine = [hidden, seen]
     if len(mine) != 2:
         return f"the scoring pair isn't exactly two controlled dots on the mini-map ({len(mine)} found)"
-    dist = lambda d: hypot(d.x - ball[0], d.y - ball[1])
     s, p = sorted(mine, key=dist)
     if dist(s) > REACH_M:
         return "nobody of the scoring pair is at the ball on the mini-map"
@@ -302,20 +313,23 @@ def voter_a(maps, k: int, shapes: dict, pair, fps: float = 15.0) -> tuple[str | 
     """A: the glow of the shooter's dot on the mini-map, in the frames up to the kick."""
     if not shapes:
         return None, "which shape is which pair is unclear"
-    first = map_shooter(maps, k, shapes)
+    first = map_shooter(maps, k, shapes, pair)
     if isinstance(first, str):
         return None, first
-    glows = []
+    glows, hidden = [], False
     for i in range(max(0, k - max(1, int(round(VOTE_BACK * fps)))), k + 1):
-        found = map_shooter(maps, i, shapes)
+        found = map_shooter(maps, i, shapes, pair)
         if not isinstance(found, str) and found[0].glow:
             glows.append(found[0].glow)
+            hidden = hidden or found[0].hidden
     if len(glows) < 2:
         return None, "the shooter's glow wasn't read twice"
     if len(set(glows)) > 1:
         return None, f"the shooter's glow changes ({', '.join(sorted(set(glows)))})"
     if glows[0] not in pair:
         return None, f"the shooter glows {glows[0]}, not the scoring pair's"
+    if hidden:
+        return glows[0], f"the shooter is under the ball on the mini-map and his partner glows the other colour: {glows[0]}"
     return glows[0], f"the shooter glows {glows[0]} on the mini-map"
 
 
@@ -323,7 +337,7 @@ def voter_b(maps, frames, k: int, shapes: dict, pair, fps: float = 15.0, pooled=
     """B: the shooter's side of his partner on the mini-map, matched to the pair's two triangles in the picture."""
     if not shapes:
         return None, "which shape is which pair is unclear"
-    found = map_shooter(maps, k, shapes)
+    found = map_shooter(maps, k, shapes, pair)
     if isinstance(found, str):
         return None, found
     s, p = found
