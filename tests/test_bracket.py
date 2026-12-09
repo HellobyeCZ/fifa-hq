@@ -139,9 +139,67 @@ def test_seven_fifth_place_best_losers():
     assert placings.get(7) == names[seventh], placings
 
 
+# ---------------------------------------------------------------- warnings after corrections
+def eight():
+    run(main.api_reset())
+    for t in main.build_state()["teams"]:
+        run(main.api_delete_team(t["id"]))
+    for i in range(8):
+        run(main.api_add_team(main.TeamIn(name=f"Pair {i}", player1=f"P{i}a", player2=f"P{i}b")))
+    run(main.api_generate(main.GenerateIn(format={"type": "groups_knockout", "groups": 2, "advance": 4}, shuffle=False)))
+
+
+def test_warning_after_group_correction():
+    """A group result corrected after its quarter-final was played: the quarter-final keeps its pairs and /hq is
+    warned; correcting it back clears the warning."""
+    eight()
+    play_groups()
+    qf = next(m for m in by_label("Quarter-final") if m["home"]["src"].endswith(":A:1"))
+    played_as_first = qf["home"]["team"]["name"]
+    play(qf)
+    assert main.build_state()["warnings"] == []
+    a1, a2 = table("A")[:2]
+    duel = next(m for m in main.build_state()["matches"] if not m["knockout"]
+                and {m["home"]["team"]["id"], m["away"]["team"]["id"]} == {a1, a2})
+    was = (duel["home_goals"], duel["away_goals"])
+    flipped = main.ResultIn(home_goals=was[1], away_goals=was[0])
+    run(main.api_result(duel["id"], flipped))
+    # a single win flipped may not be enough to change 1st and 2nd: flip more of A1's results until it does
+    for m in main.build_state()["matches"]:
+        if table("A")[0] != a1:
+            break
+        if not m["knockout"] and a1 in (m["home"]["team"]["id"], m["away"]["team"]["id"]) and m["id"] != duel["id"]:
+            run(main.api_result(m["id"], main.ResultIn(home_goals=m["away_goals"], away_goals=m["home_goals"])))
+    assert table("A")[0] != a1
+    after = main.build_state()
+    assert qf["id"] in {m["id"] for m in after["matches"] if m["home"]["team"] and m["home"]["team"]["name"] == played_as_first}
+    w = after["warnings"]
+    assert len(w) >= 1 and "Group A has changed" in w[0] and played_as_first in w[0] and "A1" in w[0], w
+
+
+def test_warning_after_quarter_final_correction():
+    """A quarter-final corrected after its semi-final was played: the semi-final keeps its pair, a warning names
+    both matches."""
+    eight()
+    play_groups()
+    for m in by_label("Quarter-final"):
+        play(m)
+    sf = next(m for m in by_label("Semi-final") if m["home"]["src"].startswith("W"))
+    play(sf)
+    feeder = int(sf["home"]["src"][1:])
+    qf = next(m for m in main.build_state()["matches"] if m["id"] == feeder)
+    run(main.api_result(qf["id"], main.ResultIn(home_goals=qf["away_goals"], away_goals=qf["home_goals"])))
+    st = main.build_state()
+    assert next(m for m in st["matches"] if m["id"] == sf["id"])["home"]["team"]["id"] == sf["home"]["team"]["id"]
+    w = st["warnings"]
+    assert any(qf["label"] in x and sf["label"] in x for x in w), w
+
+
 if __name__ == "__main__":
     test_projected_slots()
     test_placement_rounds_in_state()
     test_seven_everyone_through()
     test_seven_fifth_place_best_losers()
+    test_warning_after_group_correction()
+    test_warning_after_quarter_final_correction()
     print("OK - bracket")

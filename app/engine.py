@@ -695,6 +695,43 @@ def standings(conn, stage_id: int, grp: str = "") -> list[dict]:
     return out
 
 
+def _ordinal(n: int) -> str:
+    return f"{n}{ {1: 'st', 2: 'nd', 3: 'rd'}.get(n if n < 20 else n % 10, 'th') }"
+
+
+def bracket_warnings(conn) -> list[str]:
+    """Played matches whose slot now points at another pair, after a correction (they keep the pair that played):
+    a group's order, a winner or loser, or the best quarter-final losers changed. One sentence each."""
+    names = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM teams")}
+    labels = {r["id"]: r["label"] for r in conn.execute("SELECT id, label FROM matches")}
+    out = []
+    for m in conn.execute("SELECT * FROM matches WHERE status IN ('live','finished','confirmed') ORDER BY seq"):
+        for side in ("home", "away"):
+            src, played = m[f"{side}_src"], m[f"{side}_id"]
+            if not src or src == "BYE" or not played:
+                continue
+            now = resolve_src(conn, src)
+            if now is None or now == played:
+                continue
+            who = names.get(played, "?")
+            if src[0] == "S":
+                sid, grp, pos = src[1:].split(":")
+                table = standings(conn, int(sid), grp)
+                where = next((r["pos"] for r in table if r["team_id"] == played), None)
+                now_txt = f"are now {_ordinal(where)}" if where else "are no longer in it"
+                out.append(f"Group {grp} has changed since the playoffs were drawn: {who} {now_txt} but played "
+                           f"{m['label']} as {grp}{pos}.")
+            elif src.startswith("LB"):
+                out.append(f"The quarter-final losers have changed since {m['label']} was played: "
+                           f"{names.get(now, '?')} should have played it instead of {who}.")
+            else:
+                feeder = labels.get(int(src[1:]), "Its earlier match")
+                verb = "won" if src[0] == "W" else "lost"
+                out.append(f"{feeder} has changed since {m['label']} was played: {names.get(now, '?')} {verb} it, "
+                           f"but {who} played {m['label']}.")
+    return out
+
+
 def describe_src(conn, src: str | None) -> str:
     if not src:
         return ""

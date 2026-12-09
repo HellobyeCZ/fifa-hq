@@ -224,6 +224,7 @@ def build_state() -> dict:
     votes = {r["event_id"]: r["n"] for r in conn.execute("SELECT event_id, COUNT(*) AS n FROM votes GROUP BY event_id")}
     fmt = db.get_setting(conn, "format")
     return {
+        "warnings": engine.bracket_warnings(conn),
         "tournament": {
             "name": db.get_setting(conn, "tournament_name"),
             "minutes_per_match": int(db.get_setting(conn, "minutes_per_match") or 15),
