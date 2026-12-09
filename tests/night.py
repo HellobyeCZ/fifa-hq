@@ -100,7 +100,7 @@ for t in state()["teams"]:
     api("DELETE", f"/api/teams/{t['id']}")
 api("PUT", "/api/settings", {"tournament_name": "Test night", "consoles": 2, "start_time": "17:00",
                              "minutes_per_match": 15, "minutes_per_playoff": 20, "break_minutes": 10,
-                             "group_draws": "extra_time"})
+                             "group_draws": "extra_time", "results_by": "card"})   # Start over sets hand mode
 for name, p1, p2, club in TEAMS:
     api("POST", "/api/teams", {"name": name, "player1": p1, "player2": p2, "club": club, **({"code": CODES[club]} if club in CODES else {})})
 api("POST", "/api/tournament/generate", {"format": {"type": "groups_knockout", "groups": 2, "advance": 4,

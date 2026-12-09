@@ -770,6 +770,7 @@ async def api_result(match_id: int, body: ResultIn):
 # ---- the match sheet: a whole match entered or corrected at once
 
 class SheetGoal(BaseModel):
+    id: int | None = None                                # the stored goal this line is; none: a new goal
     side: str = Field(pattern=r"^(home|away)$")
     player: str = Field(default="", max_length=40)      # one of the side's two players, "own goal", or empty
     minute: int | None = Field(default=None, ge=0, le=130)
@@ -777,6 +778,7 @@ class SheetGoal(BaseModel):
 
 
 class SheetCard(BaseModel):
+    id: int | None = None
     side: str = Field(pattern=r"^(home|away)$")
     type: str = Field(pattern=r"^(yellow|red)$")
     player: str = Field(default="", max_length=40)
@@ -793,16 +795,32 @@ class SheetIn(BaseModel):
     pen_away: int | None = Field(default=None, ge=0, le=99)
     note: str = Field(default="", max_length=80)
     restore_status: str | None = Field(default=None, pattern=r"^(scheduled|live|finished|confirmed)$")   # undo only
+    base: str | None = Field(default=None, max_length=4000)   # the match as the sheet was opened (sheet_base)
+
+
+def sheet_base(m) -> str:
+    """What a sheet was opened on: the score and the goal and card ids ("2-1:4,7,9"). /hq builds the same string
+    from the state, so a save from a sheet opened before a goal was tapped elsewhere is refused."""
+    ids = [r["id"] for r in conn.execute("SELECT id FROM events WHERE match_id=? AND type IN ('goal','yellow','red') "
+                                         "ORDER BY id", (m["id"],))]
+    return f"{m['home_goals']}-{m['away_goals']}:{','.join(map(str, ids))}"
 
 
 def sheet_of(m) -> dict:
     ev = conn.execute("SELECT * FROM events WHERE match_id=? ORDER BY id", (m["id"],)).fetchall()
     return {"status": m["status"], "home_goals": m["home_goals"], "away_goals": m["away_goals"],
             "decided": m["decided"], "pen_home": m["pen_home"], "pen_away": m["pen_away"], "note": m["note"] or "",
-            "goals": [{"side": e["side"], "player": e["player"], "minute": e["minute"], "footballer": e["footballer"] or ""}
-                      for e in ev if e["type"] == "goal"],
-            "cards": [{"side": e["side"], "type": e["type"], "player": e["player"], "minute": e["minute"]}
+            "base": sheet_base(m),
+            "goals": [{"id": e["id"], "side": e["side"], "player": e["player"], "minute": e["minute"],
+                       "footballer": e["footballer"] or ""} for e in ev if e["type"] == "goal"],
+            "cards": [{"id": e["id"], "side": e["side"], "type": e["type"], "player": e["player"], "minute": e["minute"]}
                       for e in ev if e["type"] in ("yellow", "red")]}
+
+
+def feeds_started(match_id: int) -> bool:
+    """A match whose winner or loser already plays (or played) on: its result can't be taken back."""
+    return any(match_id in engine.src_matches(o["home_src"]) + engine.src_matches(o["away_src"])
+               for o in conn.execute("SELECT home_src, away_src FROM matches WHERE status NOT IN ('scheduled','bye')"))
 
 
 @app.get("/api/matches/{match_id}/sheet")
@@ -816,18 +834,21 @@ def _sheet_players(m, side: str) -> set[str]:
 
 
 def _sync_events(match_id: int, body: SheetIn, status: str) -> list[int]:
-    """The match's goal and card lines become the sheet's: existing lines are updated in order (keeping their ids,
-    and so the goal-of-the-tournament votes), extra ones deleted, missing ones added. Returns the new goal ids."""
+    """The match's goal and card lines become the sheet's: a line with the id of one of this match's goals (or cards)
+    updates that row (keeping its id, clip and goal-of-the-tournament votes), a line without one is added, and rows
+    no line names are deleted. Returns the new goal ids."""
     ev = conn.execute("SELECT * FROM events WHERE match_id=? ORDER BY id", (match_id,)).fetchall()
     added = []
     for old, new, kind in ((
             [e for e in ev if e["type"] == "goal"], body.goals, "goal"),
             ([e for e in ev if e["type"] in ("yellow", "red")], body.cards, "card")):
-        for i, line in enumerate(new):
+        mine, kept = {e["id"]: e for e in old}, set()
+        for line in new:
             typ = "goal" if kind == "goal" else line.type
             footballer = line.footballer.strip() if kind == "goal" else ""
-            if i < len(old):
-                e = old[i]
+            e = mine.get(line.id) if line.id not in kept else None
+            if e:
+                kept.add(e["id"])
                 conn.execute("UPDATE events SET type=?, side=?, player=?, minute=?, footballer=?, status=?, "
                              "player_source=CASE WHEN player=? THEN player_source ELSE '' END WHERE id=?",
                              (typ, line.side, line.player.strip(), line.minute, footballer, status, line.player.strip(), e["id"]))
@@ -838,7 +859,7 @@ def _sync_events(match_id: int, body: SheetIn, status: str) -> list[int]:
                                     status)).lastrowid
                 if typ == "goal":
                     added.append(eid)
-        for e in old[len(new):]:
+        for e in (e for e in old if e["id"] not in kept):
             conn.execute("DELETE FROM votes WHERE event_id=?", (e["id"],))
             conn.execute("DELETE FROM events WHERE id=?", (e["id"],))
             if e["clip"]:
@@ -856,9 +877,22 @@ async def api_put_sheet(match_id: int, body: SheetIn):
     if not m["home_id"] or not m["away_id"]:
         raise HTTPException(409, "Both teams must be known first.")
     before = sheet_of(m)
-    for side, n in (("home", body.home_goals), ("away", body.away_goals)):
-        if sum(g.side == side for g in body.goals) != n:
-            raise HTTPException(400, "The goals listed don't add up to the score.")
+    if body.base is not None and body.base != before["base"]:
+        raise HTTPException(409, "This match has changed since the sheet was opened (a goal or card was added "
+                                 "elsewhere). The sheet now shows it as it is: make your change again.")
+    restoring = body.restore_status
+    if restoring:
+        # undo: only while the match is as the save left it (live stays live, anything else was confirmed)
+        if m["status"] != ("live" if restoring == "live" else "confirmed"):
+            raise HTTPException(409, "This match has changed since, so it can't be changed back.")
+        if restoring in ("scheduled", "finished") and feeds_started(match_id):
+            raise HTTPException(409, "The next match has already started, so this result can't be taken back. "
+                                     "Correct it on the match sheet instead.")
+        if restoring == "finished" and busy(match_id, m["console"] or 1, (m["home_id"], m["away_id"])):
+            raise HTTPException(409, f"PS4 {m['console'] or 1} already has another match going, so this can't be "
+                                     "changed back. Correct it on the match sheet instead.")
+    elif any(sum(g.side == side for g in body.goals) != n for side, n in (("home", body.home_goals), ("away", body.away_goals))):
+        raise HTTPException(400, "The goals listed don't add up to the score.")
     names = {s: _sheet_players(m, s) for s in ("home", "away")}
     for line in list(body.goals) + list(body.cards):
         p = line.player.strip().lower()
@@ -867,7 +901,7 @@ async def api_put_sheet(match_id: int, body: SheetIn):
     target = body.restore_status or ("live" if m["status"] == "live" else "confirmed")
     if target == "scheduled":
         await api_reset_match(match_id)
-        return {"ok": True, "before": before}
+        return {"ok": True, "before": before, "after": sheet_of(get_match(match_id))}
     decided, pen_h, pen_a = body.decided, body.pen_home, body.pen_away
     if target == "confirmed":
         if m["status"] == "scheduled":
@@ -898,7 +932,7 @@ async def api_put_sheet(match_id: int, body: SheetIn):
         await changed({"type": "result", "match_id": match_id})
     else:
         await changed()
-    return {"ok": True, "before": before}
+    return {"ok": True, "before": before, "after": sheet_of(get_match(match_id))}
 
 
 class TallyIn(BaseModel):
@@ -936,9 +970,7 @@ async def api_unconfirm(match_id: int):
     m = get_match(match_id)
     if m["status"] != "confirmed":
         raise HTTPException(409, "This result isn't confirmed.")
-    fed = any(match_id in engine.src_matches(o["home_src"]) + engine.src_matches(o["away_src"])
-              for o in conn.execute("SELECT home_src, away_src FROM matches WHERE status NOT IN ('scheduled','bye')"))
-    if fed:
+    if feeds_started(match_id):
         raise HTTPException(409, "The next match has already started, so this result can't be taken back. Correct it under Fixtures instead.")
     if busy(match_id, m["console"] or 1, (m["home_id"], m["away_id"])):
         raise HTTPException(409, f"PS4 {m['console'] or 1} already has a match to confirm. Confirm that one first.")

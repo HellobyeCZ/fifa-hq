@@ -183,13 +183,21 @@
   const sheets = {};                  // match id -> draft
   const sheetOpen = new Set();        // live matches whose sheet is shown
 
+  // the match as a sheet was opened on, the same string as the server's sheet_base: a save from a sheet opened
+  // before a goal was tapped elsewhere is refused
+  const sheetBase = (m) => `${m.home_goals}-${m.away_goals}:${m.events.filter((e) => ["goal", "yellow", "red"].includes(e.type))
+    .map((e) => e.id).sort((a, b) => a - b).join(",")}`;
+
   function freshDraft(m) {
     const ev = [...m.events].sort((a, b) => a.id - b.id);
+    const goals = ev.filter((e) => e.type === "goal").map((e) => ({ id: e.id, side: e.side, player: e.player || "", minute: e.minute ?? "", footballer: e.footballer || "" }));
+    for (const side of ["home", "away"]) {    // older results may have fewer goal rows than goals: one unnamed line each
+      for (let n = goals.filter((g) => g.side === side).length; n < m[`${side}_goals`]; n++) goals.push({ id: null, side, player: "", minute: "", footballer: "" });
+    }
     return {
-      home_goals: m.home_goals, away_goals: m.away_goals, decided: m.decided || "", note: m.note || "",
-      pen_home: m.pen_home ?? "", pen_away: m.pen_away ?? "",
-      goals: ev.filter((e) => e.type === "goal").map((e) => ({ side: e.side, player: e.player || "", minute: e.minute ?? "", footballer: e.footballer || "" })),
-      cards: ev.filter((e) => e.type !== "goal").map((e) => ({ side: e.side, type: e.type, player: e.player || "", minute: e.minute ?? "" })),
+      base: sheetBase(m), home_goals: m.home_goals, away_goals: m.away_goals, decided: m.decided || "", note: m.note || "",
+      pen_home: m.pen_home ?? "", pen_away: m.pen_away ?? "", goals,
+      cards: ev.filter((e) => e.type !== "goal").map((e) => ({ id: e.id, side: e.side, type: e.type, player: e.player || "", minute: e.minute ?? "" })),
     };
   }
   // what the sheet shows: the draft once something was changed, else the match as it is now
@@ -241,10 +249,10 @@
     const d = sheetDraft(m);
     const n = (v) => (v === "" || v === null || v === undefined ? null : parseInt(v, 10));
     return {
-      home_goals: d.home_goals, away_goals: d.away_goals, note: d.note.trim(),
+      base: d.base, home_goals: d.home_goals, away_goals: d.away_goals, note: d.note.trim(),
       decided: d.decided || null, pen_home: d.decided === "pens" ? n(d.pen_home) : null, pen_away: d.decided === "pens" ? n(d.pen_away) : null,
-      goals: d.goals.map((g) => ({ side: g.side, player: g.player, minute: n(g.minute), footballer: g.footballer.trim() })),
-      cards: d.cards.map((c) => ({ side: c.side, type: c.type, player: c.player, minute: n(c.minute) })),
+      goals: d.goals.map((g) => ({ id: g.id || null, side: g.side, player: g.player, minute: n(g.minute), footballer: g.footballer.trim() })),
+      cards: d.cards.map((c) => ({ id: c.id || null, side: c.side, type: c.type, player: c.player, minute: n(c.minute) })),
     };
   }
 
@@ -745,7 +753,7 @@
     let obj = editDraft(m);
     while (parts.length > 1) obj = obj[parts.shift()];
     obj[parts[0]] = el.value;
-    if (path.endsWith(".side")) { el.blur(); render(); }    // a card moved to the other pair: its player list changes
+    if (path.endsWith(".side")) { obj.player = ""; el.blur(); render(); }    // a card moved to the other pair: its player list changes
   }
 
   view.addEventListener("input", (e) => {
@@ -929,7 +937,7 @@
       case "ms-open": sheetOpen.add(id); render(); break;
       case "ms-goal": {
         const d = editDraft(m), side = b.dataset.side;
-        if (b.dataset.d === "1") { d[`${side}_goals`] += 1; d.goals.push({ side, player: "", minute: "", footballer: "" }); }
+        if (b.dataset.d === "1") { d[`${side}_goals`] += 1; d.goals.push({ id: null, side, player: "", minute: "", footballer: "" }); }
         else if (d[`${side}_goals`] > 0) {
           d[`${side}_goals`] -= 1;
           const last = d.goals.map((g) => g.side).lastIndexOf(side);
@@ -938,7 +946,7 @@
         render();
         break;
       }
-      case "ms-add-card": editDraft(m).cards.push({ side: b.dataset.side, type: "yellow", player: "", minute: "" }); render(); break;
+      case "ms-add-card": editDraft(m).cards.push({ id: null, side: b.dataset.side, type: "yellow", player: "", minute: "" }); render(); break;
       case "ms-del-card": editDraft(m).cards.splice(parseInt(b.dataset.i, 10), 1); render(); break;
       case "ms-discard": delete sheets[id]; sheetOpen.delete(id); render(); break;
       case "ms-save": {
@@ -951,7 +959,10 @@
           const text = m.status === "live" ? "Match sheet saved"
             : `${m.status === "confirmed" ? "Result corrected" : "Result confirmed"}: ${sideName(m.home)} ${body.home_goals}–${body.away_goals} ${sideName(m.away)}`;
           done(text, { msg: before.status === "scheduled" ? "Result removed" : "Match sheet changed back",
-            fn: () => api(`/api/matches/${id}/sheet`, { method: "PUT", body: { ...before, status: undefined, restore_status: before.status } }) });
+            fn: () => api(`/api/matches/${id}/sheet`, { method: "PUT", body: { ...before, status: undefined, base: r.after.base, restore_status: before.status } }) });
+        } else if (sheets[id] && byId[id] && sheets[id].base !== sheetBase(byId[id])) {
+          delete sheets[id];    // the match changed elsewhere: show it as it is now (the error says so)
+          render();
         }
         break;
       }
