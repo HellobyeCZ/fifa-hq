@@ -101,6 +101,31 @@ def test_started_early_follows_reality():
 TESTS = [test_started_early_follows_reality, test_one_console_runs_back_to_back, test_two_consoles_fixed_in_advance, test_times_follow_reality,
          test_replan_consoles]
 
+def test_groups_on_their_own_ps4():
+    """Each group on its own PS4: group A only on PS4 1, group B only on PS4 2; playoffs on both, after both
+    groups and the break."""
+    fmt = {"type": "groups_knockout", "groups": 2, "advance": 4, "consoles_by_group": True}
+    conn = setup(8, fmt, consoles=2, group=15, playoff=25, brk=10)
+    ms = matches(conn)
+    p = plan(conn)
+    group = [x for x in p.values() if ms[x["id"]]["grp"]]
+    assert {x["console"] for x in group if ms[x["id"]]["grp"] == "A"} == {1}
+    assert {x["console"] for x in group if ms[x["id"]]["grp"] == "B"} == {2}
+    ends = {g: max(x["end"] for x in group if ms[x["id"]]["grp"] == g) for g in "AB"}
+    assert ends["A"] == ends["B"] == T0 + 6 * 15 * 60       # 6 matches each, back to back, side by side
+    playoffs = [x for x in p.values() if not ms[x["id"]]["grp"]]
+    assert {x["console"] for x in playoffs} == {1, 2}
+    assert min(x["start"] for x in playoffs) == T0 + 6 * 15 * 60 + 10 * 60
+    assert engine.estimate_minutes(fmt, 8, 15, 25, 10, consoles=2) <= engine.estimate_minutes(fmt, 8, 15, 25, 10, consoles=1)
+
+
+def test_flag_ignored_with_one_ps4():
+    conn = setup(8, {"type": "groups_knockout", "groups": 2, "advance": 3, "consoles_by_group": True}, consoles=1)
+    assert {x["console"] for x in plan(conn).values()} == {1}
+
+
+TESTS += [test_groups_on_their_own_ps4, test_flag_ignored_with_one_ps4]
+
 if __name__ == "__main__":
     for t in TESTS:
         t()

@@ -208,7 +208,11 @@ def estimate_minutes(fmt: dict, n: int, group_min: int, playoff_min: int | None 
     g, k = match_split(fmt, n)
     rounds = max(1, math.ceil(math.log2(max(2, _bracket_entrants(fmt, n) or n)))) if k else 0
     ko = max(rounds, math.ceil(k / consoles)) * playoff_min if k else 0
-    return math.ceil(g / consoles) * group_min + ko + (break_min if g and k else 0)
+    if consoles >= 2 and fmt.get("consoles_by_group") and fmt.get("type") == "groups_knockout":
+        group_time = max(_rr_count(sz, 1) for sz in _group_sizes(n, fmt["groups"])) * group_min  # the longer group
+    else:
+        group_time = math.ceil(g / consoles) * group_min
+    return group_time + ko + (break_min if g and k else 0)
 
 
 def options(n: int, minutes_per_match: int, playoff_min: int | None = None, break_min: int = 0,
@@ -769,6 +773,16 @@ def _plan(conn, now: float, start: float, fixed: bool) -> dict[int, dict]:
     def dur(m):
         return playoff if kinds.get(m["stage_id"]) == "knockout" else group
 
+    # each group on its own PS4 (2 groups, 2 PS4s): group A on PS4 1, group B on PS4 2; playoffs on either
+    try:
+        fmt = json.loads(_setting(conn, "format", "") or "{}")
+    except ValueError:
+        fmt = {}
+    own = {}
+    if consoles == 2 and fmt.get("consoles_by_group"):
+        letters = sorted({r["grp"] for r in rows if r["grp"]})
+        own = {L: i + 1 for i, L in enumerate(letters) if i < consoles}
+
     for m in rows:  # what has happened (or is happening) keeps its real time
         if m["status"] == "scheduled":
             continue
@@ -802,7 +816,9 @@ def _plan(conn, now: float, start: float, fixed: bool) -> dict[int, dict]:
             earliest = max(earliest, group_end + brk)
         if m["id"] in final_ids:
             earliest = max([earliest] + [p["end"] for p in plan.values()])
-        if fixed and m["console"] and m["console"] <= consoles:
+        if m["grp"] in own:
+            c = own[m["grp"]]
+        elif fixed and m["console"] and m["console"] <= consoles:
             c = m["console"]
         else:
             c = min(free, key=lambda k: (max(free[k], earliest), k))
