@@ -195,6 +195,84 @@ def test_warning_after_quarter_final_correction():
     assert any(qf["label"] in x and sf["label"] in x for x in w), w
 
 
+def flip_group(a, b, decided=None):
+    """Swap the score of the group match between pair ids a and b (decided='et': same score, after extra time)."""
+    m = next(m for m in main.build_state()["matches"] if not m["knockout"] and m["status"] == "confirmed"
+             and {m["home"]["team"]["id"], m["away"]["team"]["id"]} == {a, b})
+    if decided:
+        run(main.api_result(m["id"], main.ResultIn(home_goals=m["home_goals"], away_goals=m["away_goals"], decided=decided)))
+    else:
+        run(main.api_result(m["id"], main.ResultIn(home_goals=m["away_goals"], away_goals=m["home_goals"])))
+
+
+def big_and_small(st):
+    sizes = {g["grp"]: len(g["table"]) for g in next(s for s in st["stages"] if s["kind"] == "groups")["groups"]}
+    return max(sizes, key=sizes.get), min(sizes, key=sizes.get)
+
+
+def test_seven_bye_kept_after_correction():
+    """7 pairs: once the quarter-finals are played, a correction that changes the group of 4's winner leaves the bye
+    with the pair that had it (no pair twice in the semi-finals) and /hq is warned about the bye too."""
+    st = seven()
+    big, _ = big_and_small(st)
+    play_groups()
+    first, second = table(big)[:2]
+    for m in by_label("Quarter-final"):
+        play(m)
+    flip_group(first, second)
+    assert table(big)[0] == second
+    st = main.build_state()
+    semis = [m for m in st["matches"] if m["label"].startswith("Semi-final")]
+    ids = [m[s]["team"]["id"] for m in semis for s in ("home", "away") if m[s]["team"]]
+    assert len(ids) == len(set(ids)), [(m["home"]["team"], m["away"]["team"]) for m in semis]
+    assert first in ids, "the bye's pair stays in its semi-final"
+    assert any("had the bye" in w for w in st["warnings"]), st["warnings"]
+
+
+def test_seven_places_unique_after_late_correction():
+    """7 pairs with 5th place, the whole bracket played, then a group correction: every pair still has exactly one
+    place (7th is the quarter-final loser who didn't play for 5th)."""
+    from app import archive
+    st = seven(fifth=True)
+    big, _ = big_and_small(st)
+    play_groups()
+    for label in ("Quarter-final", "Semi-final", "5th place", "3rd place", "Final"):
+        for m in by_label(label):
+            if m["status"] != "confirmed":
+                play(m)
+    third, fourth = table(big)[2:4]
+    flip_group(third, fourth)
+    conn = main.conn
+    stages = conn.execute("SELECT * FROM stages ORDER BY idx").fetchall()
+    names = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM teams")}
+    placings = [p["team"] for p in archive._live_placings(conn, stages, names)]
+    assert len(placings) == 7 and len(set(placings)) == 7, placings
+
+
+def test_fifth_place_swap_is_no_warning():
+    """The two pairs who played for 5th swap best and 2nd best after a correction: both still belong there, so no
+    warning."""
+    st = seven(fifth=True)
+    big, small = big_and_small(st)
+    play_groups()
+    for m in by_label("Quarter-final"):
+        play(m)
+    five = next(m for m in main.build_state()["matches"] if m["short_label"] == "5P")
+    play(five)
+    assert main.build_state()["warnings"] == []
+    from app import engine
+    before = engine.best_losers(main.conn, five["home"]["src"])
+    # the 4-group's 3rd and 4th: the 3rd won only after extra time; the 3-group's 3rd lost both after extra time
+    b3, b4 = table(big)[2:4]
+    flip_group(b3, b4, decided="et")
+    a3 = table(small)[2]
+    for other in table(small)[:2]:
+        flip_group(a3, other, decided="et")
+    after = engine.best_losers(main.conn, five["home"]["src"])
+    assert set(before[:2]) == set(after[:2]) and before[:2] != after[:2], (before, after)
+    assert main.build_state()["warnings"] == [], main.build_state()["warnings"]
+
+
 if __name__ == "__main__":
     test_projected_slots()
     test_placement_rounds_in_state()
@@ -202,4 +280,7 @@ if __name__ == "__main__":
     test_seven_fifth_place_best_losers()
     test_warning_after_group_correction()
     test_warning_after_quarter_final_correction()
+    test_seven_bye_kept_after_correction()
+    test_seven_places_unique_after_late_correction()
+    test_fifth_place_swap_is_no_warning()
     print("OK - bracket")

@@ -615,8 +615,13 @@ def resolve(conn) -> None:
     """Re-derive which teams play the not-yet-started knockout matches (and who walks through a bye whose pair
     comes from a group table: 7 pairs, everyone through)."""
     open_ = "status IN ('scheduled','bye')"
-    conn.execute(f"UPDATE matches SET home_id=NULL WHERE {open_} AND home_src IS NOT NULL AND home_src<>'BYE'")
-    conn.execute(f"UPDATE matches SET away_id=NULL WHERE {open_} AND away_src IS NOT NULL AND away_src<>'BYE'")
+    # A bye is part of the drawn bracket: once a knockout match has been played (or started), the pair walking
+    # through keeps it, like a played match keeps its pairs; an empty bye is still filled.
+    started = conn.execute("SELECT 1 FROM matches WHERE (home_src IS NOT NULL OR away_src IS NOT NULL) "
+                           "AND status NOT IN ('scheduled','bye') LIMIT 1").fetchone()
+    redraw = "status='scheduled'" if started else open_
+    conn.execute(f"UPDATE matches SET home_id=NULL WHERE {redraw} AND home_src IS NOT NULL AND home_src<>'BYE'")
+    conn.execute(f"UPDATE matches SET away_id=NULL WHERE {redraw} AND away_src IS NOT NULL AND away_src<>'BYE'")
     for _ in range(12):
         changed = False
         for m in conn.execute(f"SELECT * FROM matches WHERE {open_} ORDER BY seq").fetchall():
@@ -705,12 +710,22 @@ def bracket_warnings(conn) -> list[str]:
     names = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM teams")}
     labels = {r["id"]: r["label"] for r in conn.execute("SELECT id, label FROM matches")}
     out = []
-    for m in conn.execute("SELECT * FROM matches WHERE status IN ('live','finished','confirmed') ORDER BY seq"):
+    for m in conn.execute("SELECT * FROM matches WHERE status IN ('live','finished','confirmed','bye') ORDER BY seq"):
         for side in ("home", "away"):
             src, played = m[f"{side}_src"], m[f"{side}_id"]
             if not src or src == "BYE" or not played:
                 continue
-            now = resolve_src(conn, src)
+            if src.startswith("LB"):
+                # the pairs who played for the place against the pairs who would now: a swap between them is fine
+                ranked = best_losers(conn, src) or []
+                lb = [s for s in ("home", "away") if (m[f"{s}_src"] or "").startswith("LB")]
+                ranks = [int(m[f"{s}_src"].split(":")[1]) for s in lb]
+                should = {ranked[r - 1] for r in ranks if len(ranked) >= r}
+                if not should or played in should:
+                    continue
+                now = next(iter(should - {m[f"{s}_id"] for s in lb}), None)
+            else:
+                now = resolve_src(conn, src)
             if now is None or now == played:
                 continue
             who = names.get(played, "?")
@@ -719,8 +734,8 @@ def bracket_warnings(conn) -> list[str]:
                 table = standings(conn, int(sid), grp)
                 where = next((r["pos"] for r in table if r["team_id"] == played), None)
                 now_txt = f"are now {_ordinal(where)}" if where else "are no longer in it"
-                out.append(f"Group {grp} has changed since the playoffs were drawn: {who} {now_txt} but played "
-                           f"{m['label']} as {grp}{pos}.")
+                did = f"had the bye as {grp}{pos}" if m["status"] == "bye" else f"played {m['label']} as {grp}{pos}"
+                out.append(f"Group {grp} has changed since the playoffs were drawn: {who} {now_txt} but {did}.")
             elif src.startswith("LB"):
                 out.append(f"The quarter-final losers have changed since {m['label']} was played: "
                            f"{names.get(now, '?')} should have played it instead of {who}.")
