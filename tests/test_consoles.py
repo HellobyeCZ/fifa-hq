@@ -63,7 +63,25 @@ def test_consoles_setting_replans():
     assert db.get_setting(main.conn, "minutes_per_playoff") == "25"
 
 
+def test_results_by_setting():
+    """Results entered by hand or with the capture card: set on the Teams tab, shown in the state; Start over makes
+    the next night a hand-entered one."""
+    run(main.api_settings(main.SettingsIn(results_by="card")))
+    assert main.build_state()["tournament"]["results_by"] == "card"
+    run(main.api_settings(main.SettingsIn(results_by="hand")))
+    assert main.build_state()["tournament"]["results_by"] == "hand"
+    try:
+        main.SettingsIn(results_by="tablet")
+        raise AssertionError("expected a validation error")
+    except ValueError:
+        pass
+    run(main.api_settings(main.SettingsIn(results_by="card")))
+    run(main.api_reset())
+    assert db.get_setting(main.conn, "results_by") == "hand"
+
+
 if __name__ == "__main__":
     test_two_live_matches()
     test_consoles_setting_replans()
+    test_results_by_setting()
     print("OK - consoles")

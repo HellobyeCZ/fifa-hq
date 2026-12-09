@@ -120,6 +120,7 @@ SETTING_DEFAULTS = {
     "start_time": "",              # "17:30": when the first match is planned; empty = now
     "consoles": "1",               # PS4s playing at the same time (1 or 2)
     "archive_key": "",             # archive row the live tournament was saved to
+    "results_by": "hand",          # hand | card: entered by hand, or with the capture card (its parts shown)
 }
 
 
@@ -130,6 +131,10 @@ def connect(path: Path) -> sqlite3.Connection:
     conn.execute("PRAGMA foreign_keys=OFF")
     conn.executescript(SCHEMA)
     _migrate(conn)
+    if not conn.execute("SELECT 1 FROM settings WHERE key='results_by'").fetchone():
+        # a database that already had a tournament keeps the capture card's screens; a fresh one starts by hand
+        had = conn.execute("SELECT 1 FROM teams LIMIT 1").fetchone() or conn.execute("SELECT 1 FROM matches LIMIT 1").fetchone()
+        conn.execute("INSERT INTO settings(key, value) VALUES ('results_by', ?)", ("card" if had else "hand",))
     for k, v in SETTING_DEFAULTS.items():
         conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", (k, v))
     return conn

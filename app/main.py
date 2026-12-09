@@ -231,6 +231,7 @@ def build_state() -> dict:
             "break_minutes": int(db.get_setting(conn, "break_minutes") or 0),
             "start_time": db.get_setting(conn, "start_time"),
             "consoles": consoles,
+            "results_by": db.get_setting(conn, "results_by") or "hand",
             "group_draws": db.get_setting(conn, "group_draws") or "extra_time",
             "format": json.loads(fmt) if fmt else None,
             "format_text": engine.describe(json.loads(fmt), len(teams)) if fmt else "",
@@ -405,6 +406,7 @@ class SettingsIn(BaseModel):
     break_minutes: int | None = Field(default=None, ge=0, le=120)
     start_time: str | None = Field(default=None, pattern=r"^$|^([01]?\d|2[0-3]):[0-5]\d$")
     consoles: int | None = Field(default=None, ge=1, le=2)
+    results_by: str | None = Field(default=None, pattern=r"^(hand|card)$")
 
 
 @app.put("/api/settings", dependencies=[Depends(require_pin)])
@@ -415,7 +417,7 @@ async def api_settings(body: SettingsIn):
         db.set_setting(conn, "minutes_per_match", body.minutes_per_match)
     if body.group_draws is not None:
         db.set_setting(conn, "group_draws", body.group_draws)
-    for key in ("minutes_per_playoff", "break_minutes", "start_time"):
+    for key in ("minutes_per_playoff", "break_minutes", "start_time", "results_by"):
         if getattr(body, key) is not None:
             db.set_setting(conn, key, getattr(body, key))
     if body.consoles is not None and str(body.consoles) != db.get_setting(conn, "consoles"):
@@ -518,6 +520,7 @@ async def api_generate(body: GenerateIn):
 async def api_reset():
     with engine.tx(conn):
         engine.clear_tournament(conn)
+        db.set_setting(conn, "results_by", "hand")   # the next night starts entered by hand
     await changed()
     return {"ok": True}
 

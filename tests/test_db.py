@@ -67,9 +67,23 @@ def test_settings_defaults():
     assert db.get_setting(conn, "archive_key") == ""
 
 
+def test_results_by_defaults():
+    """Entered by hand in a fresh data folder; with the capture card for a database that already had a tournament
+    before the setting existed (its night keeps working as before)."""
+    assert db.get_setting(db.connect(":memory:"), "results_by") == "hand"
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "old.db")
+        conn = db.connect(path)
+        conn.execute("DELETE FROM settings WHERE key='results_by'")      # as before the setting existed
+        conn.execute("INSERT INTO teams(name, short) VALUES ('Kuba & Petr', 'K&P')")
+        conn.close()
+        assert db.get_setting(db.connect(path), "results_by") == "card"
+
+
 if __name__ == "__main__":
     test_new_tables()
     test_migration_keeps_rows()
     test_clear_keeps_archive()
     test_settings_defaults()
+    test_results_by_defaults()
     print("OK - db")
