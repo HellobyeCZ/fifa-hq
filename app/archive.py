@@ -275,6 +275,11 @@ def _live_placings(conn, stages, names) -> list[dict]:
             if key in by and engine.winner_side(by[key]):
                 w, lose = sides(by[key])
                 out += [{"pos": pos, "team": names[w]}, {"pos": pos + 1, "team": names[lose]}]
+        five = by.get("5P")
+        if five and (five["home_src"] or "").startswith("LB"):  # 7 pairs: the quarter-final loser left out of 5th place
+            seventh = engine.resolve_src(conn, five["home_src"].split(":")[0] + ":3")
+            if seventh:
+                out.append({"pos": 7, "team": names[seventh]})
         if "F" in by and "3P" not in by:  # no 3rd-place match: both semi-final losers are 3rd
             for sf in (m for m in played if m["short_label"].startswith("SF") and engine.winner_side(m)):
                 out.append({"pos": 3, "team": names[sides(sf)[1]]})

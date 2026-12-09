@@ -88,9 +88,10 @@ def validate(fmt: dict, n: int) -> None:
             raise TournamentError("Invalid group settings.")
         if adv in (3, 4) and g != 2:
             raise TournamentError(f"Top {adv} going through works with 2 groups.")
-        if adv == 4 and min(_group_sizes(n, g)) < 4:
+        sizes = _group_sizes(n, g)
+        if adv == 4 and (min(sizes) < 3 or max(sizes) < 4):   # 4 + 3 (7 pairs): the group of 4's winner gets a bye
             raise TournamentError("Top 4 going through needs groups of 4 or more.")
-        if min(_group_sizes(n, g)) < (3 if adv == 3 else max(3, adv + 1 if adv < 4 else 4)):
+        if min(sizes) < (3 if adv in (3, 4) else max(3, adv + 1)):
             raise TournamentError(f"{g} groups need at least {g * 3} teams.")
     elif t == "knockout":
         pass
@@ -107,7 +108,7 @@ def _bracket_entrants(fmt: dict, n: int) -> int:
     if t == "league_playoff":
         return fmt.get("playoff", 0)
     if t == "groups_knockout":
-        return fmt.get("groups", 0) * fmt.get("advance", 0)
+        return min(n, fmt.get("groups", 0) * fmt.get("advance", 0))   # 7 pairs, everyone through: 7, one bye
     if t == "knockout":
         return n
     return 0
@@ -129,7 +130,9 @@ def third_place_ok(fmt: dict, n: int) -> bool:
 
 
 def fifth_place_ok(fmt: dict, n: int) -> bool:
-    return _played_quarter_finals(fmt, n) in (2, 4)
+    """Two or four quarter-finals, or three after groups (the best two losers by group place play for 5th)."""
+    qf = _played_quarter_finals(fmt, n)
+    return qf in (2, 4) or (qf == 3 and fmt.get("type") == "groups_knockout")
 
 
 def _placement_count(fmt: dict, n: int) -> int:
@@ -137,7 +140,7 @@ def _placement_count(fmt: dict, n: int) -> int:
     (two matches, then 5th and 7th place)."""
     if not fmt.get("fifth_place"):
         return 0
-    return 1 if _played_quarter_finals(fmt, n) == 2 else 4
+    return 4 if _played_quarter_finals(fmt, n) == 4 else 1   # 2 or 3 quarter-finals: one 5th-place match
 
 
 def match_count(fmt: dict, n: int) -> int:
@@ -148,7 +151,7 @@ def match_count(fmt: dict, n: int) -> int:
     if t == "league_playoff":
         return _rr_count(n, fmt["legs"]) + fmt["playoff"] - 1 + extra
     if t == "groups_knockout":
-        return sum(_rr_count(s, 1) for s in _group_sizes(n, fmt["groups"])) + fmt["groups"] * fmt["advance"] - 1 + extra
+        return sum(_rr_count(s, 1) for s in _group_sizes(n, fmt["groups"])) + _bracket_entrants(fmt, n) - 1 + extra
     return n - 1 + extra  # knockout, byes are not played
 
 
@@ -173,6 +176,9 @@ def _describe(fmt: dict, n: int) -> str:
         if fmt["advance"] == 3:
             return (f"2 groups of {size_txt}, top 3 go through: group winners go straight to the semi-finals, "
                     "2nd and 3rd play quarter-finals.")
+        if fmt["advance"] == 4 and min(sizes) < 4:
+            return (f"2 groups of {size_txt}, everyone goes through: the winner of the group of 4 has a bye to the "
+                    "semi-finals, the other six play quarter-finals, 1st v 4th and 2nd v 3rd across the groups.")
         if fmt["advance"] == 4:
             return (f"2 groups of {size_txt}, top 4 go to the quarter-finals (with groups of 4, everyone): "
                     "1st v 4th and 2nd v 3rd across the groups.")
@@ -355,6 +361,10 @@ def _add_placing_matches(b: "_Builder", fmt: dict) -> None:
         if len(qf) == 2:
             b.match(stage_id=ko, round=last - 1, slot=8, label="5th place", short_label="5P",
                     home_src=f"L{qf[0]}", away_src=f"L{qf[1]}")
+        elif len(qf) == 3:  # a bye in the quarter-finals: the two losers with the best group places play for 5th
+            losers = "LB" + ",".join(str(q) for q in qf)
+            b.match(stage_id=ko, round=last - 1, slot=8, label="5th place", short_label="5P",
+                    home_src=f"{losers}:1", away_src=f"{losers}:2")
         elif len(qf) == 4:  # the quarter-final losers play on: 5th-8th place, then 5th and 7th place
             p1 = b.match(stage_id=ko, round=last - 1, slot=8, label="5th-8th place 1", short_label="P1",
                          home_src=f"L{qf[0]}", away_src=f"L{qf[1]}")
@@ -435,8 +445,10 @@ def generate(conn, fmt: dict, shuffle: bool = True, rng: random.Random | None = 
                 b.match(stage_id=ko, round=3, slot=0, label="Final", short_label="F",
                         home_src=f"W{sf1}", away_src=f"W{sf2}")
             elif adv == 4:  # everyone (top 4) to the quarter-finals; each group's 1st and 2nd in opposite halves
-                first = [(None, src("A", 1), None, src("B", 4)), (None, src("B", 2), None, src("A", 3)),
-                         (None, src("B", 1), None, src("A", 4)), (None, src("A", 2), None, src("B", 3))]
+                # a group of 3 has no 4th: the other group's winner gets a bye to the semi-finals (7 pairs)
+                fourth = lambda L: src(L, 4) if len(groups[L]) >= 4 else "BYE"
+                first = [(None, src("A", 1), None, fourth("B")), (None, src("B", 2), None, src("A", 3)),
+                         (None, src("B", 1), None, fourth("A")), (None, src("A", 2), None, src("B", 3))]
             elif adv == 1:
                 first = [(None, src(letters[i], 1), None, src(letters[i + 1], 1)) for i in range(0, g, 2)]
             else:
@@ -524,9 +536,44 @@ def group_complete(conn, stage_id: int, grp: str) -> bool:
     return row["n"] > 0 and row["n"] == row["done"]
 
 
+def src_matches(src: str | None) -> list[int]:
+    """The matches a winner/loser source depends on: W12 and L12 -> [12], LB3,4,5:1 -> [3, 4, 5]."""
+    if not src:
+        return []
+    if src.startswith("LB"):
+        return [int(x) for x in src[2:].split(":")[0].split(",")]
+    if src[0] in "WL":
+        return [int(src[1:])]
+    return []
+
+
+def _group_place(conn, team_id: int) -> tuple:
+    """How well a pair did in its group, comparable across groups of different size: position, then points, goal
+    difference and goals per match, then name."""
+    row = conn.execute("SELECT st.stage_id, st.grp FROM stage_teams st JOIN stages s ON s.id = st.stage_id "
+                       "WHERE st.team_id=? AND s.kind='groups'", (team_id,)).fetchone()
+    if not row:
+        return (99, 0, 0, 0, "")
+    r = next(x for x in standings(conn, row["stage_id"], row["grp"]) if x["team_id"] == team_id)
+    per = lambda v: v / max(1, r["p"])
+    return (r["pos"], -per(r["pts"]), -per(r["gd"]), -per(r["gf"]), r["name"].lower())
+
+
+def best_losers(conn, src: str) -> list[int] | None:
+    """The losers of the matches in an LB source, best group place first; None until all of them are decided."""
+    losers = [loser_id(conn, mid) for mid in src_matches(src)]
+    if any(t is None for t in losers):
+        return None
+    return sorted(losers, key=lambda t: _group_place(conn, t))
+
+
 def resolve_src(conn, src: str) -> int | None:
     if not src or src == "BYE":
         return None
+    if src.startswith("LB"):
+        ranked = best_losers(conn, src)
+        rank = int(src.split(":")[1])
+        return ranked[rank - 1] if ranked and len(ranked) >= rank else None
     if src[0] == "W":
         return winner_id(conn, int(src[1:]))
     if src[0] == "L":
@@ -561,12 +608,14 @@ def project_src(conn, src: str, cache: dict | None = None) -> int | None:
 
 
 def resolve(conn) -> None:
-    """Re-derive which teams play the not-yet-started knockout matches."""
-    conn.execute("UPDATE matches SET home_id=NULL WHERE status='scheduled' AND home_src IS NOT NULL AND home_src<>'BYE'")
-    conn.execute("UPDATE matches SET away_id=NULL WHERE status='scheduled' AND away_src IS NOT NULL AND away_src<>'BYE'")
+    """Re-derive which teams play the not-yet-started knockout matches (and who walks through a bye whose pair
+    comes from a group table: 7 pairs, everyone through)."""
+    open_ = "status IN ('scheduled','bye')"
+    conn.execute(f"UPDATE matches SET home_id=NULL WHERE {open_} AND home_src IS NOT NULL AND home_src<>'BYE'")
+    conn.execute(f"UPDATE matches SET away_id=NULL WHERE {open_} AND away_src IS NOT NULL AND away_src<>'BYE'")
     for _ in range(12):
         changed = False
-        for m in conn.execute("SELECT * FROM matches WHERE status='scheduled' ORDER BY seq").fetchall():
+        for m in conn.execute(f"SELECT * FROM matches WHERE {open_} ORDER BY seq").fetchall():
             for side in ("home", "away"):
                 src = m[f"{side}_src"]
                 if m[f"{side}_id"] is None and src and src != "BYE":
@@ -647,6 +696,8 @@ def describe_src(conn, src: str | None) -> str:
         return ""
     if src == "BYE":
         return "Bye"
+    if src.startswith("LB"):
+        return {1: "Best quarter-final loser", 2: "2nd best quarter-final loser"}.get(int(src.split(":")[1]), "Quarter-final loser")
     if src[0] == "W":
         m = conn.execute("SELECT short_label FROM matches WHERE id=?", (int(src[1:]),)).fetchone()
         return f"Winner {m['short_label']}" if m else "Winner"
@@ -744,8 +795,8 @@ def _plan(conn, now: float, start: float, fixed: bool) -> dict[int, dict]:
             if t:
                 earliest = max(earliest, team_free.get(t, 0))
         for src in (m["home_src"], m["away_src"]):
-            if src and src[0] in "WL":
-                earliest = max(earliest, end_of.get(int(src[1:]), 0))
+            for dep in src_matches(src):
+                earliest = max(earliest, end_of.get(dep, 0))
         knockout = kinds.get(m["stage_id"]) == "knockout"
         if knockout and has_groups:
             earliest = max(earliest, group_end + brk)

@@ -798,9 +798,8 @@ async def api_unconfirm(match_id: int):
     m = get_match(match_id)
     if m["status"] != "confirmed":
         raise HTTPException(409, "This result isn't confirmed.")
-    fed = conn.execute("SELECT id FROM matches WHERE status NOT IN ('scheduled','bye') AND "
-                       "(home_src IN (?, ?) OR away_src IN (?, ?))",
-                       (f"W{match_id}", f"L{match_id}", f"W{match_id}", f"L{match_id}")).fetchone()
+    fed = any(match_id in engine.src_matches(o["home_src"]) + engine.src_matches(o["away_src"])
+              for o in conn.execute("SELECT home_src, away_src FROM matches WHERE status NOT IN ('scheduled','bye')"))
     if fed:
         raise HTTPException(409, "The next match has already started, so this result can't be taken back. Correct it under Fixtures instead.")
     if busy(match_id, m["console"] or 1, (m["home_id"], m["away_id"])):
