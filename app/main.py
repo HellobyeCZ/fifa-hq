@@ -766,6 +766,140 @@ async def api_result(match_id: int, body: ResultIn):
 
 
 
+# ---- the match sheet: a whole match entered or corrected at once
+
+class SheetGoal(BaseModel):
+    side: str = Field(pattern=r"^(home|away)$")
+    player: str = Field(default="", max_length=40)      # one of the side's two players, "own goal", or empty
+    minute: int | None = Field(default=None, ge=0, le=130)
+    footballer: str = Field(default="", max_length=40)
+
+
+class SheetCard(BaseModel):
+    side: str = Field(pattern=r"^(home|away)$")
+    type: str = Field(pattern=r"^(yellow|red)$")
+    player: str = Field(default="", max_length=40)
+    minute: int | None = Field(default=None, ge=0, le=130)
+
+
+class SheetIn(BaseModel):
+    home_goals: int = Field(ge=0, le=99)
+    away_goals: int = Field(ge=0, le=99)
+    goals: list[SheetGoal] = Field(default_factory=list, max_length=198)
+    cards: list[SheetCard] = Field(default_factory=list, max_length=60)
+    decided: str | None = Field(default=None, pattern=r"^(et|pens)$")
+    pen_home: int | None = Field(default=None, ge=0, le=99)
+    pen_away: int | None = Field(default=None, ge=0, le=99)
+    note: str = Field(default="", max_length=80)
+    restore_status: str | None = Field(default=None, pattern=r"^(scheduled|live|finished|confirmed)$")   # undo only
+
+
+def sheet_of(m) -> dict:
+    ev = conn.execute("SELECT * FROM events WHERE match_id=? ORDER BY id", (m["id"],)).fetchall()
+    return {"status": m["status"], "home_goals": m["home_goals"], "away_goals": m["away_goals"],
+            "decided": m["decided"], "pen_home": m["pen_home"], "pen_away": m["pen_away"], "note": m["note"] or "",
+            "goals": [{"side": e["side"], "player": e["player"], "minute": e["minute"], "footballer": e["footballer"] or ""}
+                      for e in ev if e["type"] == "goal"],
+            "cards": [{"side": e["side"], "type": e["type"], "player": e["player"], "minute": e["minute"]}
+                      for e in ev if e["type"] in ("yellow", "red")]}
+
+
+@app.get("/api/matches/{match_id}/sheet")
+async def api_get_sheet(match_id: int):
+    return sheet_of(get_match(match_id))
+
+
+def _sheet_players(m, side: str) -> set[str]:
+    t = conn.execute("SELECT player1, player2 FROM teams WHERE id=?", (m[f"{side}_id"],)).fetchone()
+    return {p.strip().lower() for p in (t["player1"], t["player2"]) if p and p.strip()} if t else set()
+
+
+def _sync_events(match_id: int, body: SheetIn, status: str) -> list[int]:
+    """The match's goal and card lines become the sheet's: existing lines are updated in order (keeping their ids,
+    and so the goal-of-the-tournament votes), extra ones deleted, missing ones added. Returns the new goal ids."""
+    ev = conn.execute("SELECT * FROM events WHERE match_id=? ORDER BY id", (match_id,)).fetchall()
+    added = []
+    for old, new, kind in ((
+            [e for e in ev if e["type"] == "goal"], body.goals, "goal"),
+            ([e for e in ev if e["type"] in ("yellow", "red")], body.cards, "card")):
+        for i, line in enumerate(new):
+            typ = "goal" if kind == "goal" else line.type
+            footballer = line.footballer.strip() if kind == "goal" else ""
+            if i < len(old):
+                e = old[i]
+                conn.execute("UPDATE events SET type=?, side=?, player=?, minute=?, footballer=?, status=?, "
+                             "player_source=CASE WHEN player=? THEN player_source ELSE '' END WHERE id=?",
+                             (typ, line.side, line.player.strip(), line.minute, footballer, status, line.player.strip(), e["id"]))
+            else:
+                eid = conn.execute("INSERT INTO events(match_id, type, side, player, minute, source, created_at, footballer, status) "
+                                   "VALUES (?,?,?,?,?,'manual',?,?,?)",
+                                   (match_id, typ, line.side, line.player.strip(), line.minute, time.time(), footballer,
+                                    status)).lastrowid
+                if typ == "goal":
+                    added.append(eid)
+        for e in old[len(new):]:
+            conn.execute("DELETE FROM votes WHERE event_id=?", (e["id"],))
+            conn.execute("DELETE FROM events WHERE id=?", (e["id"],))
+            if e["clip"]:
+                (config.CLIPS_DIR / e["clip"]).unlink(missing_ok=True)
+    return added
+
+
+@app.put("/api/matches/{match_id}/sheet", dependencies=[Depends(require_pin)])
+async def api_put_sheet(match_id: int, body: SheetIn):
+    """Enter or correct a whole match: score, goal lines, cards, extra time or penalties, note. A live match stays
+    live; any other is confirmed (the same checks as a typed-in result). `restore_status` is for undo only."""
+    m = get_match(match_id)
+    if m["status"] == "bye":
+        raise HTTPException(409, "This is a bye.")
+    if not m["home_id"] or not m["away_id"]:
+        raise HTTPException(409, "Both teams must be known first.")
+    before = sheet_of(m)
+    for side, n in (("home", body.home_goals), ("away", body.away_goals)):
+        if sum(g.side == side for g in body.goals) != n:
+            raise HTTPException(400, "The goals listed don't add up to the score.")
+    names = {s: _sheet_players(m, s) for s in ("home", "away")}
+    for line in list(body.goals) + list(body.cards):
+        p = line.player.strip().lower()
+        if p and p not in names[line.side] and not (p == "own goal" and isinstance(line, SheetGoal)):
+            raise HTTPException(400, f"{line.player.strip()} isn't a player of that pair.")
+    target = body.restore_status or ("live" if m["status"] == "live" else "confirmed")
+    if target == "scheduled":
+        await api_reset_match(match_id)
+        return {"ok": True, "before": before}
+    decided, pen_h, pen_a = body.decided, body.pen_home, body.pen_away
+    if target == "confirmed":
+        if m["status"] == "scheduled":
+            reason = busy(match_id, None, (m["home_id"], m["away_id"]))
+            if reason:
+                raise HTTPException(409, reason)
+        try:
+            decided, pen_h, pen_a = engine.check_result(
+                is_knockout(m), db.get_setting(conn, "group_draws"), body.home_goals, body.away_goals,
+                body.decided, body.pen_home, body.pen_away)
+        except engine.TournamentError as e:
+            raise HTTPException(400, str(e))
+    now = time.time()
+    with engine.tx(conn):
+        conn.execute("UPDATE matches SET home_goals=?, away_goals=?, pen_home=?, pen_away=?, decided=?, note=?, status=?, "
+                     "started_at=COALESCE(started_at, ?), ended_at=CASE WHEN ?='live' THEN NULL ELSE COALESCE(ended_at, ?) END "
+                     "WHERE id=?",
+                     (body.home_goals, body.away_goals, pen_h, pen_a, decided, body.note.strip(), target, now, target, now,
+                      match_id))
+        added = _sync_events(match_id, body, "confirmed" if target == "confirmed" else "provisional")
+        engine.resolve(conn)
+    if target == "live":
+        for eid in added:   # the TV shows a goal added on the sheet like a tapped one
+            e = conn.execute("SELECT * FROM events WHERE id=?", (eid,)).fetchone()
+            await hub.broadcast({"type": "event", "event": event_json(e), "match_id": match_id})
+        await changed()
+    elif target == "confirmed":
+        await changed({"type": "result", "match_id": match_id})
+    else:
+        await changed()
+    return {"ok": True, "before": before}
+
+
 class TallyIn(BaseModel):
     goals: dict[str, dict[str, int]] | None = None   # None: red cards only
     reds: dict[str, dict[str, int]] = Field(default_factory=dict)
