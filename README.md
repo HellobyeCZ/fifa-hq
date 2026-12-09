@@ -52,6 +52,21 @@ During each match:
 - Mistakes: edit or delete any event. Confirmed results can be corrected or reset under **Fixtures**; the bracket updates for matches not yet played.
 - No time to track live? Use **Enter the result without live tracking**.
 
+### A night without the capture card
+
+Under **Settings → Results** pick **Entered by hand** (a new install starts there; an older one with teams stays on the capture card until you switch). Everything to do with recordings, clips and controller colours is then hidden, and every match has a **match sheet**:
+
+- The score with − and + for each pair; each goal gets a line where you pick the scorer (one of the pair's two players, Own goal, or Not named), and optionally the minute and the footballer in the game ("Mbappe").
+- Yellow and red cards with the player and minute, **Normal time / Extra time / Penalties** (with the shoot-out score) and a note.
+- One **Save** for the whole match. On a match not played yet it saves and confirms the result; on a live one it keeps the match running; on a played one it replaces the result, the goals and the cards (**Save corrected result**). Every save has **Undo**.
+- Where: **Enter the result** under the next match on Matchday and in the Schedule, **Match sheet** on a live match, and the played match in the Schedule for corrections.
+- Correcting a result after the playoffs were drawn is allowed: matches not played yet are redrawn, matches already played stay as they were, and a warning at the top of Matchday, Schedule and Standings says what no longer matches ("Group A has changed since the playoffs were drawn…").
+
+**Formats for 7 or 8 pairs** are asked as two questions:
+
+- **Who goes to the playoffs?** Everyone (2 groups of 4: quarter-finals 1st v 4th and 2nd v 3rd across the groups; with 7 pairs the winner of the group of 4 has a bye to the semi-finals and the 5th-place match is between the two best quarter-final losers), the best 3 of each group (group winners straight to the semis), or the best 2.
+- **Groups on the PS4s** (with 2 PS4s): each group on its own PS4 (group A on PS4 1, group B on PS4 2; the playoffs use both), or both groups share both PS4s.
+
 Standings use 3 points for a win (2 for an extra-time or penalties win, 1 for that loss), 1 for a draw, then goal difference, goals scored, and head-to-head.
 
 When the champion is crowned, tap **Archive this tournament** on the Match tab. Archiving again updates the same entry, so correct results and archive again if needed.
@@ -147,6 +162,7 @@ Plays hundreds of simulated tournaments (every format, 2 to 20 teams) through to
 .venv/bin/python -m tests.test_bracket
 .venv/bin/python -m tests.test_colours
 .venv/bin/python -m tests.test_banner
+.venv/bin/python -m tests.test_sheet
 ```
 
 A whole test night through the running app (replaces the current tournament; the archive is untouched): 8 pairs, 2 groups, everyone to the quarter-finals, 2 PS4s from 17:00, the recordings in `_testFootage/` played through the capture agent on PS4 1 and every other match simulated:
