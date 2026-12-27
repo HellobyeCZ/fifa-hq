@@ -217,7 +217,19 @@ def test_agent_colour_must_belong_to_the_scoring_pair():
     assert event(bare)["color"] == ""
 
 
+def test_colour_names_a_red_card():
+    """A red card's colour gives its person; never an own goal, and never somebody of the other pair."""
+    mid = setup_night()
+    links(mid, {"blue": "Kuba", "yellow": "Ota"})
+    red = run(main.api_add_event(mid, main.EventIn(type="red", side="home")))["id"]
+    run(main.api_edit_event(red, main.EventPatch(color_if_empty="blue")))
+    assert (event(red)["player"], event(red)["player_source"]) == ("Kuba", "color")
+    other = run(main.api_add_event(mid, main.EventIn(type="red", side="home", color="yellow")))["id"]
+    assert event(other)["player"] == ""
+
+
 if __name__ == "__main__":
+    test_colour_names_a_red_card()
     test_check_links()
     test_colour_names_the_scorer()
     test_hand_pick_wins()

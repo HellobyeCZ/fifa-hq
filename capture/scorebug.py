@@ -25,6 +25,7 @@ class Reading:
     away: int | None
     home_code: str | None = field(default=None, compare=False)   # the game's home side (top or left)
     away_code: str | None = field(default=None, compare=False)
+    card: tuple[str, str] | None = field(default=None, compare=False)   # a red card's banner: (footballer, team code)
 
     @property
     def visible(self) -> bool:
@@ -182,6 +183,21 @@ class ScoreReader:
         x0, y0, x1, y1 = self.layout.gap
         w = x1 - x0
         return x0 + w * 0.36, y0 - 0.15, x0 + w * 0.60, y1 + 0.1
+
+
+def red_card(boxes) -> tuple[str, str] | None:
+    """FC 26's banner beside the score some seconds after a red card: the footballer, his team's code and "RED CARD"
+    stacked under each other. (footballer, team code) or None."""
+    from .banner import _name
+    for m in boxes:
+        if not re.match(r"^RED ?CARD$", m[4].strip().upper()):
+            continue
+        above = sorted((b for b in boxes if b is not m and abs(b[0] - m[0]) < 0.06 and 0.1 < m[1] - b[1] < 0.6), key=lambda b: b[1])
+        if len(above) == 2:
+            name, code = _name(above[0][4]), re.match(r"^[A-Z][A-Z0-9]{1,3}", above[1][4].strip())
+            if name and code:
+                return name, code.group(0)
+    return None
 
 
 def parse(boxes) -> Reading:

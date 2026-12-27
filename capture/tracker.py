@@ -98,6 +98,21 @@ class ScoreTracker:
                 return ts
         return None
 
+    def last_stop(self, t: float, within: float = 90.0) -> tuple[float, int] | None:
+        """(stream seconds, clock) when play last stopped before `t`: the start of the last stretch in which the clock
+        wasn't running at match speed (stopped, in real time, or hidden), at least 5 s long. A red card's banner comes
+        half a minute after the foul."""
+        seen = [(ts, c) for ts, c in self.clocks if t - within <= ts <= t]
+        found, start = None, None
+        for (a, ca), (b, cb) in zip(seen, seen[1:]):
+            if cb - ca <= 2.5 * (b - a):   # match speed is about 7 clock seconds a second
+                start = (a, ca) if start is None else start
+                if b - start[0] >= 5:
+                    found = start
+            else:
+                start = None
+        return found
+
     def feed(self, t: float, r: Reading) -> Goal | None:
         if not r.visible:
             if self.hidden_since is None:

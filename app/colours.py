@@ -46,7 +46,7 @@ def _players(conn, team_id) -> set[str]:
 
 
 def fill_scorers(conn, match_id: int) -> int:
-    """Name the goals of a match from its links: a goal with a colour and no hand-picked scorer gets the linked
+    """Name the goals and red cards of a match from its links: one with a colour and no hand-picked scorer gets the linked
     person (or "own goal" when that person plays for the other pair); an unlinked colour clears a name it had
     filled in. Returns how many goals changed."""
     m = conn.execute("SELECT * FROM matches WHERE id=?", (match_id,)).fetchone()
@@ -55,7 +55,7 @@ def fill_scorers(conn, match_id: int) -> int:
     links = stored(m) if is_set(m) else suggest(conn, m)   # not set yet: pre-filled from the pairs' last match
     sides = {"home": _players(conn, m["home_id"]), "away": _players(conn, m["away_id"])}
     changed = 0
-    rows = conn.execute("SELECT * FROM events WHERE match_id=? AND type='goal' AND (color<>'' OR player_source='color')",
+    rows = conn.execute("SELECT * FROM events WHERE match_id=? AND type IN ('goal', 'red') AND (color<>'' OR player_source='color')",
                         (match_id,)).fetchall()
     for e in rows:
         if e["player_source"] != "color" and e["player"]:
@@ -66,7 +66,7 @@ def fill_scorers(conn, match_id: int) -> int:
         else:
             other = "away" if e["side"] == "home" else "home"
             own = person.lower() in sides[other] and person.lower() not in sides[e["side"]]
-            new = (OWN_GOAL if own else person, "color")
+            new = (OWN_GOAL if own else person, "color") if e["type"] == "goal" or not own else ("", "")
         if new != (e["player"], e["player_source"]):
             conn.execute("UPDATE events SET player=?, player_source=? WHERE id=?", (*new, e["id"]))
             changed += 1

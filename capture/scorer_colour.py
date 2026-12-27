@@ -28,6 +28,7 @@ WHITE_CLEAR = 35           # and at 1080p, where the ball shows clearly: balls h
 BALL_ASPECT = 1.7          # width / height at most: the penalty spot, flat on the grass, is 1.9 and more, balls to 1.5
 STRIP = (0.09, 0.92)       # the rows of the picture the model gets: the stands above cost time and hold no player
 POOL = ThreadPoolExecutor(4)   # reading the triangles, shirts and mini-map: OpenCV works side by side
+BARS = (0.88, 0.94)        # the rows of the bars naming the footballers being played
 BATCH = 4                  # pictures per call: the graphics chip works better on a few at once
 
 
@@ -52,6 +53,16 @@ def ball_like(img, box) -> bool:
     """Whether a ball guess (pixels: x0, y0, x1, y1) can be the ball: as good as round, with white in it."""
     x0, y0, x1, y1 = box
     return x1 - x0 <= BALL_ASPECT * (y1 - y0) and looks_white(img, (x0 + x1) / 2, (y0 + y1) / 2)
+
+
+def names_on_bar(img) -> str:
+    """The names on the bars at the bottom (the footballers being played), as one string without accents. macOS."""
+    import cv2
+    from . import vision
+    from .banner import _name
+    bgra = cv2.cvtColor(img, cv2.COLOR_BGR2BGRA)
+    words = [w for b in vision.read(bgra.tobytes(), img.shape[1], img.shape[0]) for w in [b[4].lstrip("0123456789 ")]]
+    return " | ".join(n for n in map(_name, words) if n)
 
 
 def available(model: Path = MODEL) -> str | None:
@@ -164,6 +175,41 @@ class Finder:
         c = attribution.voter_c(seen, fps, pair, others, k, pooled)
         s = attribution.voter_s(seen, k, pair, fps)
         return attribution.settle(a, b, c, d, s)
+
+    def card(self, seg_dir, segments, foul: float, pair, footballer: str, levels: str = "as_tagged"):
+        """(colour or None, why): who of the pair got the red card. Only when a person was playing that footballer (his
+        name is on the bar at the bottom just before the foul) and only one of the pair is in the picture."""
+        import numpy as np
+        start, end = max(0.0, foul - BEFORE), foul + AFTER
+        chosen = [s for s in segments if s[2] > start and s[1] < end]
+        if not chosen:
+            return None, "no video buffered around the foul"
+        w, h = size = framesmod.picture_size(Path(seg_dir) / chosen[0][0])
+        pictures = framesmod.window(seg_dir, segments, start, end, fps=FPS, size=size, levels=levels)
+        seen, bars = [], []
+        try:
+            few = []
+            for i, buf in enumerate(pictures):
+                img = np.frombuffer(buf, np.uint8).reshape(h, w, 3)
+                few.append((img, start + i / FPS))
+                if i % 8 == 0:
+                    bars.append(img[int(BARS[0] * h):int(BARS[1] * h)].copy())
+                if len(few) == BATCH:
+                    seen += self.detect_all(few)
+                    few = []
+            seen += self.detect_all(few) if few else []
+        finally:
+            pictures.close()
+        if not seen:
+            return None, "the video around the foul couldn't be read"
+        if not any(footballer in names for names in map(names_on_bar, bars)):
+            return None, f"{footballer} wasn't the footballer anybody was playing"
+        tracking.track(seen, FPS)
+        colours = attribution.controlled(seen, pair)
+        if len(colours) != 1:
+            return None, "both of the pair are in the picture" if colours else "none of the pair's markers is in the picture"
+        colour = colours.pop()
+        return colour, f"only {colour} of the pair is in the picture, playing {footballer}"
 
     def colour(self, seg_dir, segments, ball_in: float | None, pair, others, levels: str = "as_tagged"):
         """(colour or None, why) for the goal whose ball was in the net by `ball_in` (stream seconds), in the buffered

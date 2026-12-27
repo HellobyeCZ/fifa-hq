@@ -22,6 +22,7 @@ from .tracker import Goal, ScoreTracker
 
 KICKOFF_WITHIN = 120   # a display whose clock is under 2:00 means a match has just started
 KICKOFF_READS = 3      # readings with the same two codes before kicking off on /hq
+CARD_READS = 3         # readings of a red card's banner (it stays about 7 s) before it is logged
 RETRY = 5.0            # seconds of video between tries: a kick-off /hq refused, codes no waiting match has
 JUST_STARTED = 300     # a live match the agent never saw, kicked off within this: tapped by mistake
 
@@ -109,6 +110,12 @@ class ColourJob:
     others: tuple[str, ...]
 
 
+@dataclass
+class CardJob(ColourJob):
+    """Who got a red card: `ball_in` is the foul."""
+    footballer: str = ""
+
+
 PALETTE = ("red", "blue", "violet", "yellow")
 
 
@@ -139,6 +146,12 @@ class LazyFinder:
             from .scorer_colour import Finder
             self._finder = Finder()
         return self._finder.colour(*args, **kw)
+
+    def card(self, *args, **kw):
+        if self._finder is None:
+            from .scorer_colour import Finder
+            self._finder = Finder()
+        return self._finder.card(*args, **kw)
 
 
 @dataclass
@@ -174,6 +187,7 @@ class Agent:
         self.waiting: Waiting | None = None
         self.stranger = ((None, None), 0)   # (codes that aren't the live match's, readings in a row)
         self.strange = None       # those codes, once they are known to be another waiting match's: no goals then
+        self.cards: dict[tuple[str, str], int] = {}   # red-card banners of this match -> readings
         self.seen_live = False    # the live match's own codes were read on screen
         self.fixed = cfg.get("match_id")   # an uploaded recording of one match: no kick-off, starts at 0-0
         self.jobs: list[ClipJob] = []
@@ -197,7 +211,7 @@ class Agent:
         mid = self.live["id"] if self.live else None
         if mid != self.match_id:
             self.match_id = mid
-            self.strange, self.stranger, self.seen_live = None, ((None, None), 0), False
+            self.strange, self.stranger, self.seen_live, self.cards = None, ((None, None), 0), False, {}
             if self.waiting and self.live and orientation(self.live, *self.waiting.codes):
                 self._waited()   # its score is being followed already
                 return
@@ -234,6 +248,8 @@ class Agent:
             self.log(f"goal {goal.home}-{goal.away} not logged: {' v '.join(self.strange)} is on screen, not the live match")
         elif goal:
             self.on_goal(flip(goal) if self.swap else goal)
+        if getattr(reading, "card", None):
+            self._see_card(t, reading.card)
         self.run_jobs(t)
 
     def _baseline(self) -> tuple[int, int]:
@@ -388,6 +404,39 @@ class Agent:
         self.banner_jobs.append(BannerJob(event_id, goal.goal_time, goal.minute))
         self._colour_job(goal, event_id)
 
+    def _see_card(self, t: float, card: tuple[str, str]) -> None:
+        """A red card's banner is up. Logged once per footballer, after CARD_READS readings."""
+        self.cards[card] = self.cards.get(card, 0) + 1
+        if self.cards[card] != CARD_READS:
+            return
+        footballer, code = card
+        if self.waiting or self.strange or not self.live:
+            self.log(f"red card for {footballer} ({code}) not logged: enter it on /hq")
+            return
+        self.poll(force=True)
+        sides = [s for s in ("home", "away") if self.live and same_code(code, team_code(self.live[s]))]
+        if len(sides) != 1:
+            self.log(f"red card for {footballer}: whose team is {code}? Enter it on /hq")
+            return
+        side, stop = sides[0], self.tracker.last_stop(t)
+        clock = stop[1] if stop else self.tracker.last_clock
+        minute = clock // 60 + 1 if clock is not None else None
+        there = [e for e in self.live["events"] if e["type"] == "red" and e["side"] == side
+                 and (e.get("footballer") or footballer).upper() == footballer]
+        try:
+            if there:
+                event_id = there[-1]["id"]
+                self.client.set_footballer(event_id, footballer)
+            else:
+                event_id = self.client.add_red(self.live["id"], side, minute, footballer)
+        except (HQError, OSError) as e:
+            self.log(f"couldn't log the red card for {footballer}: {e}")
+            return
+        self.log(f"RED CARD {side}: {footballer}, minute {minute}{' (already entered by hand)' if there else ''}")
+        pairs = pair_colours(self.live, side)
+        if self.colour_finder and stop and pairs:
+            self.colour_jobs.append(CardJob(event_id, stop[0], stop[0], *pairs, footballer))
+
     def _colour_job(self, goal: Goal, event_id: int) -> None:
         """Look for the scorer's colour in the video, when it can be told: the finder installed, the moment
         the ball went in known (the shot is just before), both pairs' colours linked."""
@@ -492,18 +541,23 @@ class Agent:
                 self._banners.task_done()
 
     def _read_colour(self, job: ColourJob) -> None:
+        what = "red card" if isinstance(job, CardJob) else "scorer"
+        when = f"the foul at {fmt(job.goal_time)}" if isinstance(job, CardJob) else f"goal at {fmt(job.goal_time)}"
         try:
             d = frames.best_buffer(self.seg_dir) if self.cfg.get("analysis") else self.seg_dir
             segs = recorder.read_segment_list(Path(d) / "segs.csv")
-            colour, why = self.colour_finder.colour(d, segs, job.ball_in, job.pair, job.others,
-                                                    levels=self.cfg.get("levels", "as_tagged"))
+            levels = self.cfg.get("levels", "as_tagged")
+            if isinstance(job, CardJob):
+                colour, why = self.colour_finder.card(d, segs, job.ball_in, job.pair, job.footballer, levels=levels)
+            else:
+                colour, why = self.colour_finder.colour(d, segs, job.ball_in, job.pair, job.others, levels=levels)
             if colour:
                 self.client.set_colour(job.event_id, colour)
-                self.log(f"scorer colour: {colour} (goal at {fmt(job.goal_time)}: {why})")
+                self.log(f"{what} colour: {colour} ({when}: {why})")
             else:
-                self.log(f"no scorer colour for the goal at {fmt(job.goal_time)}: {why}")
+                self.log(f"no {what} colour for the {when.removeprefix('the ')}: {why}")
         except Exception as e:  # never let the reader thread die
-            self.log(f"scorer colour for the goal at {fmt(job.goal_time)} failed: {e}")
+            self.log(f"{what} colour for the {when.removeprefix('the ')} failed: {e}")
         finally:
             self._reading.remove(job)
             self._banners.task_done()

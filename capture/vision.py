@@ -1,7 +1,11 @@
 """macOS Vision text recognition (the Live Text engine) on raw BGRA frames. macOS only."""
+from dataclasses import replace
+
 import objc
 import Quartz
 import Vision
+
+from . import scorebug
 
 
 INVERT = bytes(255 - i for i in range(256))
@@ -18,7 +22,8 @@ def read_frame(reader, bgra: bytes, width: int, height: int):
         if area:
             img = blank(img, width, height, [area])
         r = reader.read(boxes, read(img, width, height))
-    return r
+    card = scorebug.red_card(boxes)
+    return replace(r, card=card) if card else r
 
 
 def blank(bgra: bytes, width: int, height: int, rects) -> bytes:

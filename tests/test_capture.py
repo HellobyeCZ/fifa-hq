@@ -980,6 +980,19 @@ class NightHQ:
         m["events"].append({"id": self.n, "type": "goal", "side": side, "clip": None})
         return self.n
 
+    named, coloured = (), ()
+
+    def add_red(self, mid, side, minute, footballer):
+        self.n += 1
+        self.m[mid]["events"].append({"id": self.n, "type": "red", "side": side, "minute": minute, "footballer": footballer, "clip": None})
+        return self.n
+
+    def set_footballer(self, event_id, name):
+        self.named = [*self.named, (event_id, name)]
+
+    def set_colour(self, event_id, colour):
+        self.coloured = [*self.coloured, (event_id, colour)]
+
     def score(self, mid):
         return self.m[mid]["status"], self.m[mid]["home_goals"], self.m[mid]["away_goals"]
 
@@ -1095,6 +1108,105 @@ NIGHT = [test_two_pairs_with_one_club_are_pointed_out, test_reordered_match_is_t
          test_a_played_goalless_match_is_ended_not_reset, test_unknown_codes_change_nothing,
          test_another_match_seen_late_gets_no_goals_in_the_live_one]
 TESTS += NIGHT
+
+
+# ---------------------------------------------------------------- red cards from the banner beside the score
+
+BANNER = [(0.29, 0.33, 0.09, 0.09, "ATM"), (0.29, 0.45, 0.09, 0.09, "PSG"), (0.28, 0.58, 0.12, 0.1, "66:57"),
+          (0.21, 0.72, 0.1, 0.06, "Síguenos en"), (0.77, 0.35, 0.1, 0.09, "DOUÉ"), (0.77, 0.52, 0.06, 0.06, "PSGi"), (0.76, 0.76, 0.14, 0.07, "RED CARD")]
+
+
+def test_red_card_banner():
+    """As read from the first recorded FC 26 match (67', Doué)."""
+    from capture.scorebug import red_card
+    assert red_card(BANNER) == ("DOUE", "PSG")
+    assert red_card([b for b in BANNER if b[4] != "RED CARD"]) is None
+    assert red_card([(*b[:4], "YELLOW CARD") if b[4] == "RED CARD" else b for b in BANNER]) is None
+    assert red_card([b for b in BANNER if b[4] not in ("DOUÉ", "PSGi")]) is None        # nobody named: nothing
+
+
+def card_reading(clock, card=None, home="ATM", away="PSG", h=0, a=0):
+    c = int(clock.split(":")[0]) * 60 + int(clock.split(":")[1])
+    return Reading(clock, c, h, a, home, away, card)
+
+
+def carded(hq):
+    """A foul at 66:24, half a minute of scenes, play on at 66:48 and the banner a few seconds later."""
+    tv = Tv(hq)
+    tv.show("00:01", "ATM", "PSG", 0, 0)
+    tv.show("66:00", "ATM", "PSG", 0, 0, seconds=4)
+    foul = tv.t
+    for _ in range(50):
+        tv.agent.on_reading(tv.t, Reading(None, None, None, None)); tv.t += 0.5
+    tv.show("66:48", "ATM", "PSG", 0, 0, seconds=3)
+    for i in range(12):
+        tv.agent.on_reading(tv.t, card_reading(f"67:{10 + i}", ("DOUE", "PSG"))); tv.t += 0.5
+    return tv, foul
+
+
+def test_red_card_is_logged_once():
+    hq = NightHQ(fixture(1, "ATM", "PSG"))
+    carded(hq)
+    (e,) = hq.m[1]["events"]
+    assert (e["type"], e["side"], e["minute"], e["footballer"]) == ("red", "away", 67, "DOUE"), e
+
+
+def test_red_card_with_the_sides_swapped():
+    """PSG are the fixture's home pair: the card goes to them, not to the game's away side."""
+    hq = NightHQ(fixture(1, "PSG", "ATM"))
+    carded(hq)
+    assert [e["side"] for e in hq.m[1]["events"]] == ["home"]
+
+
+def test_red_card_entered_by_hand_is_not_doubled():
+    hq = NightHQ(fixture(1, "ATM", "PSG"))
+    tv = Tv(hq)
+    tv.show("00:01", "ATM", "PSG", 0, 0)
+    hq.m[1]["events"].append({"id": 9, "type": "red", "side": "away", "clip": None, "footballer": "", "player": "Eva"})
+    for i in range(12):
+        tv.agent.on_reading(tv.t, card_reading(f"67:{10 + i}", ("DOUE", "PSG"))); tv.t += 0.5
+    assert len(hq.m[1]["events"]) == 1 and hq.named == [(9, "DOUE")]
+
+
+def test_a_misread_banner_is_not_a_card():
+    hq = NightHQ(fixture(1, "ATM", "PSG"))
+    tv = Tv(hq)
+    tv.show("00:01", "ATM", "PSG", 0, 0)
+    for i in range(2):
+        tv.agent.on_reading(tv.t, card_reading(f"67:{10 + i}", ("DOUE", "PSG"))); tv.t += 0.5
+    tv.show("68:00", "ATM", "PSG", 0, 0)
+    assert hq.m[1]["events"] == []
+
+
+def test_card_job_looks_at_the_foul():
+    """With the colours linked, the seconds before the foul are looked at for who it was; a colour found is sent."""
+    from capture.agent import CardJob
+    hq = NightHQ(fixture(1, "ATM", "PSG"))
+    hq.m[1]["home"]["team"]["players"], hq.m[1]["away"]["team"]["players"] = ["Kuba", "Petr"], ["Ota", "Eva"]
+    hq.m[1]["colours"] = {"blue": "Kuba", "red": "Petr", "yellow": "Ota", "violet": "Eva"}
+
+    class Finder(FakeFinder):
+        def card(self, seg_dir, segments, foul, pair, footballer, levels="as_tagged"):
+            self.calls.append((foul, pair, footballer))
+            return "violet", "only violet of the pair"
+
+    real = Agent.__init__
+    finder = Finder()
+    def init(self, *a, **k):
+        real(self, *a, **k)
+        self.colour_finder = finder
+    Agent.__init__ = init
+    try:
+        tv, foul = carded(hq)
+    finally:
+        Agent.__init__ = real
+    (job,) = tv.agent.colour_jobs
+    assert isinstance(job, CardJob) and foul - 2 <= job.ball_in <= foul, (job, foul)
+    tv.agent.run_jobs(tv.t, final=True)
+    assert finder.calls == [(job.ball_in, ("violet", "yellow"), "DOUE")] and hq.coloured == [(hq.m[1]["events"][0]["id"], "violet")]
+
+
+TESTS += [test_red_card_banner, test_red_card_is_logged_once, test_red_card_with_the_sides_swapped, test_red_card_entered_by_hand_is_not_doubled, test_a_misread_banner_is_not_a_card, test_card_job_looks_at_the_foul]
 
 
 if __name__ == "__main__":
