@@ -1,5 +1,7 @@
 """Capture agent logic that runs without Vision, ffmpeg or a server. Run: python -m tests.test_capture"""
 import json
+import os
+import sys
 import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -858,6 +860,72 @@ def test_the_card_is_opened_by_name():
 TESTS += [test_ball_in_when_the_score_shows_first, test_ball_in_when_the_display_hides_first,
           test_an_older_hidden_stretch_is_not_the_goal, test_banner_window_ends_at_the_next_goal,
           test_the_card_is_opened_by_name]
+
+
+def test_card_sound_comes_from_the_card_by_default():
+    """`audio_device` is None by default: the card's own sound, not a device called "None"."""
+    from capture.config import DEFAULTS
+    from capture.recorder import Source, ffmpeg_command
+    src = Source("device", "StreamLine Mini+ GC311G2")
+    given = lambda cfg: (lambda c: c[c.index("-i") + 1])(ffmpeg_command(src, Path("/tmp/x"), cfg))
+    assert given(dict(DEFAULTS)) == "StreamLine Mini+ GC311G2:StreamLine Mini+ GC311G2"
+    assert given({**DEFAULTS, "audio_device": "none"}) == "StreamLine Mini+ GC311G2:none"
+
+
+TESTS += [test_card_sound_comes_from_the_card_by_default]
+
+
+def test_card_video_is_written_at_the_cards_rate():
+    """avfoundation reports the GC311G2 at 1,000,000 fps, and a segmented recording then fills it with copies of
+    each frame: both buffers are told the real rate. A file keeps its own."""
+    from capture.config import DEFAULTS
+    from capture.recorder import Source, ffmpeg_command
+    cfg = {**DEFAULTS, "framerate": 60.00024}
+    cmd = ffmpeg_command(Source("device", "GC311"), Path("/tmp/x"), cfg)
+    after = cmd[cmd.index("-i") + 2:]
+    outs = [i for i, a in enumerate(after) if a == "-c:v"]
+    assert len(outs) == 2 and [after[i + 2:i + 4] for i in outs] == [["-r", "60"]] * 2, after
+    assert "-r" not in ffmpeg_command(Source("file", "x.mp4"), Path("/tmp/x"), cfg)
+
+
+TESTS += [test_card_video_is_written_at_the_cards_rate]
+
+
+def test_data_folder_is_absolute():
+    """FIFA_HQ_DATA may be given relative ("data/livetest"): ffmpeg's lists live in the temp folder, so a relative
+    path there finds no video (no clip, no colour, no banner)."""
+    import subprocess
+    out = subprocess.run([sys.executable, "-c", "from app import config; print(config.DATA_DIR.is_absolute())"],
+                         env={**os.environ, "FIFA_HQ_DATA": "data/x"}, capture_output=True, text=True,
+                         cwd=Path(__file__).resolve().parent.parent).stdout.strip()
+    assert out == "True", out
+
+
+def test_a_stuck_recorder_is_killed():
+    """Ctrl+C: an ffmpeg that doesn't stop (busy, or the card gone) must not live on and hold the card."""
+    import subprocess
+    from capture.agent import stop
+    p = subprocess.Popen([sys.executable, "-c", "import signal,time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nprint(1, flush=True)\ntime.sleep(60)"],
+                         stdout=subprocess.PIPE)
+    p.stdout.readline()
+    stop(p, wait=0.5)
+    assert p.poll() is not None
+
+
+def test_unreadable_video_says_so():
+    from capture import scorer_colour as sc
+    old = sc.framesmod.window, sc.framesmod.picture_size
+    sc.framesmod.window, sc.framesmod.picture_size = (lambda *a, **k: (x for x in ())), (lambda p: (1920, 1080))
+    try:
+        class Bare:
+            frames = sc.Finder.frames
+        colour, why = sc.Finder.colour(Bare(), Path("/tmp"), [("a.ts", 0.0, 20.0)], 10.0, ("red",), ("blue",))
+    finally:
+        sc.framesmod.window, sc.framesmod.picture_size = old
+    assert colour is None and "couldn't be read" in why, why
+
+
+TESTS += [test_data_folder_is_absolute, test_a_stuck_recorder_is_killed, test_unreadable_video_says_so]
 
 
 if __name__ == "__main__":

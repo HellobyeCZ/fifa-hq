@@ -72,18 +72,21 @@ def ffmpeg_command(source: Source, out_dir: Path, cfg: dict) -> list[str]:
     x, y, w, h = cfg.get("crop", [0, 0, 0.22, 0.18])
     width, height = cfg.get("read_width", 560), cfg.get("read_height", 256)
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin"]
+    rate = []
     if source.kind == "device":
-        audio = cfg.get("audio_device", source.value)
+        audio = cfg.get("audio_device") or source.value
         fps = cfg.get("framerate", 30)
         cmd += ["-f", "avfoundation", "-framerate", str(30 if fps == "auto" else fps),
                 "-video_size", cfg.get("video_size", "1920x1080")]
+        # avfoundation reports some cards at 1,000,000 fps: without a rate every segment fills with copies of each frame
+        rate = ["-r", f"{round(30 if fps == 'auto' else fps, 2):g}"]
         if cfg.get("pixel_format"):
             cmd += ["-pixel_format", cfg["pixel_format"]]
         cmd += ["-i", f"{source.value}:{audio}"]
     else:
         cmd += ["-i", source.value]
     cmd += ["-map", "0:v:0", "-map", "0:a:0?",
-            "-c:v", "h264_videotoolbox", "-b:v", cfg.get("bitrate", "6M"), "-pix_fmt", "yuv420p",
+            "-c:v", "h264_videotoolbox", *rate, "-b:v", cfg.get("bitrate", "6M"), "-pix_fmt", "yuv420p",
             "-force_key_frames", f"expr:gte(t,n_forced*{n})", "-c:a", "aac", "-b:a", "160k",
             "-f", "segment", "-segment_time", str(n), "-segment_format", "mpegts",
             "-segment_list", str(out_dir / "segs.csv"), "-segment_list_type", "csv", "-reset_timestamps", "1",
@@ -91,7 +94,7 @@ def ffmpeg_command(source: Source, out_dir: Path, cfg: dict) -> list[str]:
     if cfg.get("analysis"):
         hq = analysis_dir(out_dir)
         # the card's own colour format (4:2:0 or 4:2:2): converting it would only resample the colours
-        cmd += ["-map", "0:v:0", "-c:v", "libx264", "-preset", "ultrafast", "-crf", str(cfg.get("analysis_crf", 14)),
+        cmd += ["-map", "0:v:0", "-c:v", "libx264", *rate, "-preset", "ultrafast", "-crf", str(cfg.get("analysis_crf", 14)),
                 "-force_key_frames", f"expr:gte(t,n_forced*{n})",
                 "-f", "segment", "-segment_time", str(n), "-segment_format", "mpegts",
                 "-segment_list", str(hq / "segs.csv"), "-segment_list_type", "csv", "-reset_timestamps", "1",

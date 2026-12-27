@@ -160,7 +160,26 @@ def test_kit_colour():
     assert scorer_colour.kit_colour(pitch(), (100, 100, 120, 160)) is None     # only grass
 
 
-TESTS = [test_kit_colour, test_white_ball, test_reads_each_colour, test_no_marker, test_ignores_things_that_are_not_the_triangle, test_reads_the_tiny_720p_marker,
+def test_a_scrap_of_flag_is_not_a_triangle_at_1080p():
+    """Photographers behind the boards with a red flag above their heads read as "red" in the first live test, and a
+    lone player seemed to have a partner. At 1080p the triangle shows its shape: a full top row, a pointed tip."""
+    from capture.indicators import marker
+    red = (50, 40, 225)
+    for w, h in ((9, 5), (5, 8), (14, 14), (4, 4)):                       # scraps: a bar, a post, a square, a dot
+        img = pitch(1920, 1080)
+        box = footballer(img, 900, 600, h=80)
+        cv2.rectangle(img, (900 - w // 2 - 2, 490), (900 + w // 2 + 2, 490 + h + 4), (10, 10, 10), -1)
+        cv2.rectangle(img, (900 - w // 2, 492), (900 - w // 2 + w - 1, 492 + h - 1), red, -1)
+        assert marker(img, box) is None, (w, h, marker(img, box))
+    img = pitch(1920, 1080)
+    box = footballer(img, 900, 600, h=80)
+    pts = lambda g: np.array([[900 - 5 - g, 490 - g], [900 + 5 + g, 490 - g], [900, 499 + g]], np.int32)
+    cv2.fillConvexPoly(img, pts(2), (10, 10, 10))
+    cv2.fillConvexPoly(img, pts(0), red)
+    assert marker(img, box) == "red"
+
+
+TESTS = [test_a_scrap_of_flag_is_not_a_triangle_at_1080p, test_kit_colour, test_white_ball, test_reads_each_colour, test_no_marker, test_ignores_things_that_are_not_the_triangle, test_reads_the_tiny_720p_marker,
          test_not_another_footballers_marker, test_not_a_letter_on_a_board, test_scales_with_the_footballer]
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 STATIC_DIR = ROOT / "static"
-DATA_DIR = Path(os.environ["FIFA_HQ_DATA"]) if os.environ.get("FIFA_HQ_DATA") else ROOT / "data"
+DATA_DIR = Path(os.environ["FIFA_HQ_DATA"]).resolve() if os.environ.get("FIFA_HQ_DATA") else ROOT / "data"
 CLIPS_DIR = DATA_DIR / "clips"
 DB_PATH = DATA_DIR / "fifa.db"
 CONFIG_PATH = DATA_DIR / "config.json"

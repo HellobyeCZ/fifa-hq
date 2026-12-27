@@ -144,4 +144,6 @@ class Finder:
             read = list(self.frames(pictures, size, start))
         finally:
             pictures.close()
+        if not read:
+            return None, "the video around the goal couldn't be read"
         return self.decide([r[0] for r in read], [r[1] for r in read], pair, others)

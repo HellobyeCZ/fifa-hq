@@ -404,6 +404,17 @@ def fmt(t: float) -> str:
     return f"{t // 60:02d}:{t % 60:02d}"
 
 
+def stop(proc, wait: float = 5) -> None:
+    """End the recording; one that doesn't stop is killed, or it would live on and hold the capture card."""
+    if proc.poll() is None:
+        proc.terminate()
+    try:
+        proc.wait(wait)
+    except (subprocess.TimeoutExpired, KeyboardInterrupt):
+        proc.kill()
+        proc.wait()
+
+
 def resolve_device(fragment: str) -> str:
     """The device's full name for a name fragment ("GC311"); an index is returned as is. The name, not its index:
     macOS renumbers the cameras when one comes or goes (an iPhone nearby), and a stale index opens the webcam."""
@@ -492,8 +503,7 @@ def main(argv=None) -> int:
     except KeyboardInterrupt:
         print("\nstopping")
     finally:
-        proc.terminate() if proc.poll() is None else None
-        proc.wait()
+        stop(proc)
         agent.run_jobs(i / fps, final=True)
         if not args.keep_segments:
             shutil.rmtree(seg_dir, ignore_errors=True)

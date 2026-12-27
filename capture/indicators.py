@@ -22,6 +22,10 @@ ASPECT = (0.5, 2.2)     # width / height
 ABOVE = (0.1, 0.6)      # its centre, in footballer heights above the top of his box
 BESIDE = 0.25           # its centre at most this many heights left or right of his box
 SHAPE_FROM = 8          # px: smaller blobs are too few pixels to show a triangle's shape
+CLEAR_FROM = 1000       # px of picture height: from here on (1080p) the triangle shows its shape and size
+CLEAR_MIN = 6 / 1080    # its width and height at least, of the picture's height (it keeps its size on screen: 8-11 px wide)
+CLEAR_TOP, CLEAR_TIP = 0.6, 0.5   # share of its width coloured in the top two rows (at least) and bottom two (at most)
+# measured on 380 marks in 9 goals of the first FC 26 matches: real ones 0.9-1.0 and 0.17-0.28
 EXPECT = 0.3            # where it usually sits (heights above the head): the nearest blob to it wins
 
 
@@ -75,6 +79,11 @@ def marker(frame, box) -> str | None:
                 inner = blob[y:y + h, x:x + w]
                 third = max(1, h // 3)
                 if inner[:third].sum() < 1.3 * inner[-third:].sum():   # points down: wide top, narrow tip
+                    continue
+            if frame.shape[0] >= CLEAR_FROM:
+                rows = blob[y:y + h, x:x + w].sum(axis=1) / w
+                least = CLEAR_MIN * frame.shape[0]
+                if w < least or h < least or rows[:2].mean() < CLEAR_TOP or rows[-2:].mean() > CLEAR_TIP:
                     continue
             if not _outlined(value, blob):
                 continue
