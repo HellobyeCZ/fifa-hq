@@ -13,7 +13,7 @@
   const onMyConsole = (m) => !two() || overview() || (m.console || 1) === myConsole;
   const psTag = (m) => (overview() && m ? `PS4 ${m.console || 1}` : "");
   const hhmm = (ts) => { if (!ts) return ""; const d = new Date(ts * 1000); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
-  let st = null, byId = {}, unlocked = false;
+  let st = null, stats = null, byId = {}, unlocked = false;
   const queue = [];
   let showing = false;
 
@@ -130,21 +130,23 @@
   }
 
   // ---------------------------------------------------------- bracket
-  // Tables or bracket: fixed by the switch in the top bar (keys T, B, A), or Auto, which swaps them all night:
-  // the view of the current stage for 20 s (tables in the groups, the bracket in the knockout), the other for 12 s.
+  // Tables or bracket: fixed by the switch in the top bar (keys T, B), the awards (W), or Auto (A), which goes through them all night:
+  // the view of the current stage for 20 s (tables in the groups, the bracket in the knockout), the others for 12 s.
   const VIEW_KEY = `screen_view_${pinned || "all"}`;
-  let viewMode = ["tables", "bracket", "auto"].includes(params.get("view")) ? params.get("view") : (HQ.store.get(VIEW_KEY) || "auto");
+  let viewMode = ["tables", "bracket", "awards", "auto"].includes(params.get("view")) ? params.get("view") : (HQ.store.get(VIEW_KEY) || "auto");
   let autoView = null;   // what Auto shows now; null = the current stage's own view
   let rotateTimer = null;
   const stagesNow = () => {
     const active = st.stages.find((s) => !s.complete) || st.stages[st.stages.length - 1];
     return { active, ko: st.stages.find((s) => s.kind === "knockout"), groups: st.stages.find((s) => s.kind !== "knockout") };
   };
+  const hasAwards = () => Boolean(stats && stats.awards.length);
   const homeView = () => (stagesNow().active.kind === "knockout" ? "bracket" : "tables");
   function rotate() {
     clearTimeout(rotateTimer);
     if (st && st.stages.length) {
-      autoView = (autoView || homeView()) === "tables" ? "bracket" : "tables";
+      const order = [homeView(), homeView() === "tables" ? "bracket" : "tables", ...(hasAwards() ? ["awards"] : [])];
+      autoView = order[(order.indexOf(autoView || homeView()) + 1) % order.length];
       if (viewMode === "auto") renderMain();
     }
     rotateTimer = setTimeout(rotate, st && st.stages.length && autoView === homeView() ? 20000 : 12000);
@@ -161,12 +163,12 @@
   views.className = "views";
   views.setAttribute("role", "group");
   views.setAttribute("aria-label", "What the screen shows");
-  views.innerHTML = [["tables", "Tables", "T"], ["bracket", "Bracket", "B"], ["auto", "Auto", "A"]]
+  views.innerHTML = [["tables", "Tables", "T"], ["bracket", "Bracket", "B"], ["awards", "Awards", "W"], ["auto", "Auto", "A"]]
     .map(([v, label, k]) => `<button data-view="${v}" title="Key ${k}">${label}</button>`).join("");
   views.addEventListener("click", (e) => { const b = e.target.closest("[data-view]"); if (b) setView(b.dataset.view); });
   document.addEventListener("keydown", (e) => {
     if (showing || e.metaKey || e.ctrlKey || e.altKey) return;
-    const v = { t: "tables", b: "bracket", a: "auto" }[e.key.toLowerCase()];
+    const v = { t: "tables", b: "bracket", w: "awards", a: "auto" }[e.key.toLowerCase()];
     if (v) setView(v);
   });
 
@@ -194,14 +196,26 @@
   window.addEventListener("resize", () => { if (st) renderMain(); });
   if (document.fonts) document.fonts.ready.then(() => fitBracket());
 
+  // The golden boot race beside the other awards; those that don't fit are left out rather than shrunk.
+  function renderAwards() {
+    const boot = stats.awards.find((a) => a.key === "boot"), rest = stats.awards.filter((a) => a !== boot);
+    $("main-panel").innerHTML = `<div class="tv-awards"><section><h2>Golden boot</h2>${boot ? HQ.bootHtml(boot) : `<p class="muted">No scorers named yet</p>`}</section>
+      <section><h2>${st.tournament.champion ? "Awards" : "Awards so far"}</h2>${HQ.awardsHtml(rest)}</section></div>`;
+    const list = $("main-panel").querySelector(".awards"), panel = $("main-panel");
+    while (list && list.children.length > 2 && list.getBoundingClientRect().bottom > panel.getBoundingClientRect().bottom - 6) list.lastElementChild.remove();
+  }
+
   function renderMain() {
     if (!st.stages.length) { $("main-panel").innerHTML = ""; views.hidden = true; return; }
     const { ko, groups } = stagesNow();
-    views.hidden = !(ko && groups);  // only a night with both has something to switch between
+    const has = { tables: Boolean(groups), bracket: Boolean(ko), awards: hasAwards(), auto: true };
+    views.hidden = Object.values(has).filter(Boolean).length < 3;  // Auto and one view: nothing to switch between
     if (!views.parentNode) $("t-progress").parentNode.prepend(views);
-    views.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === viewMode)));
-    const show = !groups ? "bracket" : !ko ? "tables" : viewMode === "auto" ? (autoView || homeView()) : viewMode;
-    if (show === "bracket") renderBracket(ko);
+    views.querySelectorAll("button").forEach((b) => { b.hidden = !has[b.dataset.view]; b.setAttribute("aria-pressed", String(b.dataset.view === viewMode)); });
+    let show = viewMode === "auto" ? (autoView || homeView()) : viewMode;
+    if (!has[show]) show = groups && !ko ? "tables" : ko && !groups ? "bracket" : homeView();
+    if (show === "awards") renderAwards();
+    else if (show === "bracket") renderBracket(ko);
     else renderTables(groups);
   }
 
@@ -238,6 +252,7 @@
 
   async function refresh() {
     st = await HQ.api("/api/state");
+    stats = await HQ.api("/api/stats").catch(() => stats);
     byId = HQ.index(st);
     render();
   }

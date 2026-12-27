@@ -83,8 +83,26 @@ const HQ = (() => {
     });
   }
 
+  // The golden boot race: everybody in it, a bar per goal count, the leader in amber. `a` is the award from /api/stats.
+  function bootHtml(a) {
+    const goals = (x) => parseInt(x.value, 10) || 0;
+    const top = goals(a);
+    const row = (x, first) => `<li class="${first ? "first" : ""}"><span class="who"><b>${esc(x.name)}</b><span>${esc(x.pair)}</span></span>
+      <span class="lane"><span class="bar" style="--c:${esc(x.color)};--share:${goals(x) / top}"></span><span class="n num">${goals(x)}</span></span></li>`;
+    return `<ol class="race">${a.winners.map((w) => row({ ...w, value: a.value }, true)).join("")}${a.next.map((x) => row(x, false)).join("")}</ol>`;
+  }
+
+  // Every other award: its name, who has it, with what, and who is next.
+  function awardsHtml(awards) {
+    return `<ul class="awards">${awards.map((a) => `<li title="${esc(a.about)}"><div class="a-name">${esc(a.name)}</div>
+      ${a.winners.map((w) => `<div class="a-win"><span class="kit" style="--c:${esc(w.color)}"></span>${esc(w.name)}</div>`).join("")}
+      <div class="a-value">${esc(a.value)}${a.why ? `<span class="muted">, ${esc(a.why)}</span>` : ""}</div>
+      ${a.detail ? `<div class="a-next">${esc(a.detail)}</div>` : ""}
+      ${a.next.length ? `<div class="a-next">Next: ${a.next.map((x) => `${esc(x.name)} (${esc(x.value)})`).join(", ")}</div>` : ""}</li>`).join("")}</ul>`;
+  }
+
   // The shared header: the pages people move between, the current one marked.
-  const PAGES = [["/hq", "Control"], ["/screen", "Big screen"], ["/highlights", "Highlights"], ["/reel", "Reel"], ["/archive", "Archive"]];
+  const PAGES = [["/hq", "Control"], ["/screen", "Big screen"], ["/highlights", "Highlights"], ["/reel", "Reel"], ["/stats", "Stats"], ["/archive", "Archive"]];
   function siteNav(current) {
     return PAGES.map(([href, label]) => `<a href="${href}"${href === current ? ' aria-current="page"' : ""}>${label}</a>`).join("");
   }
@@ -185,7 +203,7 @@ const HQ = (() => {
   }
 
   return {
-    bracket, clock, PALETTE, colourName, scorerName, scorerLine, titleCase,
+    bracket, clock, bootHtml, awardsHtml, PALETTE, colourName, scorerName, scorerLine, titleCase,
     api, live, esc, toast, ask, siteNav, index, store, sideName, playersLine, sideColor, minute, icon, scoreText, formatDuration,
     getPin: () => pin,
     setPin: (p) => { pin = p; p ? store.set("hq_pin", p) : store.del("hq_pin"); },

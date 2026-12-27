@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0b1222">
 <title>Big Screen</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="/static/css/base.css?v=10">
+<link rel="stylesheet" href="/static/css/base.css?v=11">
 <style>
   /* The TV: read from the sofa. The live match is the floodlit pitch at the top; tables and lists sit in the stand. */
   html { font-size: clamp(11px, 1.04vw, 30px); }
@@ -95,6 +95,14 @@
 
   /* bracket */
   #main-panel > h2 small { font-family: var(--body); font-weight: 600; font-size: 0.45em; color: var(--amber); margin-left: 0.8em; letter-spacing: 0; }
+  .tv-awards { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: 2.6rem; font-size: 1.12rem; }
+  .tv-awards h2 { margin-bottom: 0.8rem; }
+  .tv-awards .awards { grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 1.8rem; }
+  .tv-awards .awards li { padding: 0.45em 0 0.7em; }
+  .tv-awards .a-win { display: inline-block; font-size: 1.4em; margin-right: 0.45em; }
+  .tv-awards .race li { grid-template-columns: minmax(0, 6.5em) minmax(0, 1fr); }
+  .tv-awards .a-value { line-height: 1.25; margin-top: 0.15em; }
+  .tv-awards .a-next { display: none; }
   #main-panel:has(.pyr) { display: flex; flex-direction: column; }
   #main-panel .pyr { font-size: clamp(0.95rem, 1.3vw, 1.6rem); flex: 1; min-height: 0; }
   #main-panel .pt-n small { display: inline; margin-left: 0.5em; }
@@ -188,7 +196,7 @@
     </div>
   </div>
 
-  <script src="/static/js/common.js?v=10"></script>
-  <script src="/static/js/screen.js?v=15"></script>
+  <script src="/static/js/common.js?v=11"></script>
+  <script src="/static/js/screen.js?v=16"></script>
 </body>
 </html>

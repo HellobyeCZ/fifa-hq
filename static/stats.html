@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1222">
+<title>Stats and awards</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/css/base.css?v=11">
+<style>
+  main { max-width: 1120px; margin: 0 auto; padding: 1.6rem clamp(1rem, 4vw, 2.5rem) 4rem; display: grid; gap: 2.8rem; }
+  main > *, .two > * { min-width: 0; }
+  h1 { font-size: clamp(2.2rem, 6vw, 3.4rem); }
+  h2 { font-size: clamp(1.6rem, 3.4vw, 2.2rem); margin-bottom: 0.8rem; }
+  .sub { color: var(--muted); margin-top: 0.3rem; max-width: 65ch; }
+  .totals { display: flex; flex-wrap: wrap; gap: 0.3rem 1.6rem; margin-top: 0.9rem; font-weight: 600; }
+  .totals b { font-family: var(--display); font-weight: 900; font-size: 1.5rem; margin-right: 0.25rem; }
+  .boot h2 { font-size: clamp(2.2rem, 6vw, 3.6rem); margin-bottom: 1.1rem; }
+  .boot .sub { margin-top: 1rem; }
+  .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 2.8rem 3.2rem; }
+  .scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { padding: 0.5rem 0.55rem; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); }
+  th { border-bottom-color: var(--line-strong); padding: 0; }
+  th button { background: none; border: 0; color: var(--muted); font: inherit; font-size: 0.85rem; font-weight: 600; padding: 0.7rem 0.55rem; min-height: 44px; cursor: pointer; width: 100%; text-align: right; }
+  th button:hover { color: var(--text); }
+  th[aria-sort] button { color: var(--amber); }
+  th button:focus-visible { outline: 2px solid var(--amber); outline-offset: -2px; border-radius: 4px; }
+  th:first-child, td:first-child { position: sticky; left: 0; background: var(--night); text-align: left; }
+  th:first-child button { text-align: left; }
+  .cell { display: flex; gap: 0.55rem; align-items: center; }
+  .cell small { display: block; color: var(--muted); font-size: 0.82rem; }
+  td.zero { color: var(--line-strong); }
+  td.on { font-weight: 600; }
+  .when { display: grid; grid-template-columns: repeat(6, 1fr); gap: 0.5rem; align-items: end; height: 11rem; }
+  .when div { display: grid; grid-template-rows: 1fr auto auto; height: 100%; text-align: center; gap: 0.25rem; }
+  .when i { align-self: end; background: var(--line-strong); border-radius: 4px 4px 0 0; min-height: 2px; }
+  .when .most i { background: var(--amber); }
+  .when b { font-family: var(--display); font-weight: 900; font-size: 1.2rem; order: -1; align-self: end; }
+  .when div { grid-template-rows: auto 1fr auto; }
+  .when span { color: var(--muted); font-size: 0.85rem; }
+  dl { margin: 0; }
+  dl > div { border-top: 1px solid var(--line); padding: 0.6rem 0; }
+  dt { color: var(--muted); font-size: 0.9rem; }
+  dd { margin: 0; font-weight: 600; }
+  dd small { font-weight: 400; color: var(--muted); }
+  ol.plain { list-style: none; margin: 0; padding: 0; }
+  ol.plain li { display: flex; justify-content: space-between; gap: 1rem; border-top: 1px solid var(--line); padding: 0.5rem 0; }
+  ol.plain b { font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+  <header class="site-top"><a class="brand" href="/">FIFA HQ</a><nav class="site-nav" id="site-nav" aria-label="Pages"></nav></header>
+  <main id="view"><p class="muted">Loading…</p></main>
+  <script src="/static/js/common.js?v=11"></script>
+  <script src="/static/js/stats.js?v=2"></script>
+</body>
+</html>

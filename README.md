@@ -41,7 +41,7 @@ The first time, macOS or Windows asks whether Python may accept incoming connect
 During each match:
 
 - **Matchday** shows the next match with each pair's club. Tap **Kick off**.
-- Tap **Goal** for the team that scored. Player and minute are optional. **Card** adds a yellow or red card.
+- Tap **Goal** for the team that scored. Player and minute are optional. **Red card** adds a red card (yellow cards aren't tracked).
 - **End match**, check the score and **Confirm result**. Pick how it was decided: **Normal time**, **Extra time** (golden goal) or **Penalties** (enter the shoot-out score). A knockout draw always needs penalties.
 - **House rule:** a group or league match level at full time goes to extra time, then penalties. The winner gets 2 points, the loser 1. Turn it off under Settings to allow plain draws (1 point each).
 - **Colours:** each of you holds a controller with a colour (red, blue, violet, yellow). Under Colours, tap each person's colour for the match (pre-filled from their last match). When you add a goal, pick the scorer or just their colour in the goal dialog ("Or the scorer's colour"); a goal tagged with a colour (also the dots on its row) is then named after that person, or shows the colour ("Blue") until it's linked. When the game shows its scorer banner (Ligue 1, Premier League, FC 26's goal card; let the celebration run for a few seconds), the capture agent adds the footballer: "Kuba, as Mbappe". A scorer you tap by hand always wins.
@@ -52,12 +52,21 @@ During each match:
 - Mistakes: edit or delete any event. Confirmed results can be corrected or reset under **Fixtures**; the bracket updates for matches not yet played.
 - No time to track live? Use **Enter the result without live tracking**.
 
+### Stats and awards
+
+`/stats` shows the golden boot race, the other awards and tables of every player and pair, updated after each confirmed result. The TV shows the awards too (key W, and as part of Auto), and archiving the tournament saves them with the night.
+
+- **Golden boot:** most goals. Level on goals, more knockout goals decide, then fewer matches; still level, it's shared. Own goals count for nobody.
+- **Player of the tournament:** goals 2 points, winning goals 2 more, knockout goals 1 more, a win 1, the title 3, a red card minus 2.
+- **Others:** match winner, big-game player, best single match, hot streak, ice breaker, fastest goal, late show, golden glove, best attack, comeback kings, perfect partners, hothead, goal of the tournament (by vote). An award shared by more than three isn't given.
+- **For the full picture, name every scorer and enter the minute.** Without minutes there is no fastest or late goal, and in a result typed in afterwards nobody knows who scored first or last.
+
 ### A night without the capture card
 
 Under **Settings → Results** pick **Entered by hand** (a new install starts there; an older one with teams stays on the capture card until you switch). Everything to do with recordings, clips and controller colours is then hidden, and every match has a **match sheet**:
 
 - The score with − and + for each pair; each goal gets a line where you pick the scorer (one of the pair's two players, Own goal, or Not named), and optionally the minute and the footballer in the game ("Mbappe").
-- Yellow and red cards with the player and minute, **Normal time / Extra time / Penalties** (with the shoot-out score) and a note.
+- Red cards with the player and minute, **Normal time / Extra time / Penalties** (with the shoot-out score) and a note.
 - One **Save** for the whole match. On a match not played yet it saves and confirms the result; on a live one it keeps the match running; on a played one it replaces the result, the goals and the cards (**Save corrected result**). Every save has **Undo**.
 - Where: **Enter the result** under the next match on Matchday and in the Schedule, **Match sheet** on a live match, and the played match in the Schedule for corrections.
 - Correcting a result after the playoffs were drawn is allowed: matches not played yet are redrawn, matches already played stay as they were, and a warning at the top of Matchday, Schedule and Standings says what no longer matches ("Group A has changed since the playoffs were drawn…").
@@ -163,6 +172,7 @@ Plays hundreds of simulated tournaments (every format, 2 to 20 teams) through to
 .venv/bin/python -m tests.test_colours
 .venv/bin/python -m tests.test_banner
 .venv/bin/python -m tests.test_sheet
+.venv/bin/python -m tests.test_stats
 ```
 
 A whole test night through the running app (replaces the current tournament; the archive is untouched): 8 pairs, 2 groups, everyone to the quarter-finals, 2 PS4s from 17:00, the recordings in `_testFootage/` played through the capture agent on PS4 1 and every other match simulated:

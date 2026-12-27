@@ -69,6 +69,7 @@
       const fx = d.matches.filter((m) => m.stage === si && s.kind === "table");
       if (fx.length) html += `<section><h2>${esc(s.name === "League" ? "Fixtures" : `${s.name} fixtures`)}</h2><ul class="fx">${fx.map((m) => fixtureHtml(m, kit)).join("")}</ul></section>`;
     });
+    if (d.stats && d.stats.awards.length) html += `<section><h2>Awards</h2>${HQ.awardsHtml(d.stats.awards)}</section>`;
     html += `<section class="grid2"><div><h2>Top scorers</h2>${rankHtml(d.scorers, d.scorers_recorded, "goal")}</div>
       <div><h2>Red cards</h2>${rankHtml(d.reds, d.reds_recorded, "red")}</div></section>`;
     view.innerHTML = html;
@@ -118,9 +119,9 @@
     const dash = (v) => (v === null || v === undefined ? "—" : v);
     view.innerHTML = `<section><h2>All-time</h2><div class="scroll"><table>
       <thead><tr><th class="l">Player</th><th title="Tournaments played">Nights</th><th>Titles</th><th title="Reached the final">Finals</th><th title="Top three">Podiums</th>
-        <th title="Matches played">Played</th><th title="Won, drawn, lost">W-D-L</th><th>Goals</th><th title="Goals per match, on nights with scorers written down">Per match</th><th>Reds</th><th class="l">Clubs</th></tr></thead>
+        <th title="Golden boots: top scorer of a night, shared when level">Boots</th><th title="Matches played">Played</th><th title="Won, drawn, lost">W-D-L</th><th>Goals</th><th title="Goals per match, on nights with scorers written down">Per match</th><th>Reds</th><th class="l">Clubs</th></tr></thead>
       <tbody>${rows.map((r) => `<tr title="${esc(r.pairs.join(", "))}"><td class="l">${esc(r.player)}</td><td>${r.nights}</td><td>${r.titles || ""}</td><td>${r.finals || ""}</td><td>${r.podiums || ""}</td>
-        <td>${r.played}</td><td>${r.won}-${r.drawn}-${r.lost}</td><td>${r.goal_nights ? r.goals : "—"}</td><td>${dash(r.goals_per_match)}</td><td>${r.red_nights ? r.reds : "—"}</td>
+        <td>${r.boots || ""}</td><td>${r.played}</td><td>${r.won}-${r.drawn}-${r.lost}</td><td>${r.goal_nights ? r.goals : "—"}</td><td>${dash(r.goals_per_match)}</td><td>${r.red_nights ? r.reds : "—"}</td>
         <td class="wrap">${r.clubs.map((c) => `<a href="${clubHref(c.club)}">${esc(c.club)}</a>${c.nights > 1 ? ` ×${c.nights}` : ""}`).join(", ")}</td></tr>`).join("")}</tbody>
       </table></div>
       <p class="note">Goals and red cards only count nights where they were written down. Old spreadsheets counted a shoot-out win as one goal.</p></section>`;

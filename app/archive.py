@@ -1,6 +1,7 @@
 """Archive of finished tournaments: frozen JSON snapshots plus per-player rows for all-time stats."""
 import json
 import time
+from collections import Counter
 
 from . import db, engine
 from .players import OWN_GOAL, canonical, canonical_club
@@ -137,6 +138,17 @@ def club_stats(conn) -> list[dict]:
     return out
 
 
+def golden_boot(data: dict) -> tuple[list[str], int]:
+    """(top scorers of that night, their goals): the award given that night, or for older nights the most goals."""
+    for a in (data.get("stats") or {}).get("awards", []):
+        if a["key"] == "boot":
+            names = [canonical(w["name"]) for w in a["winners"]]
+            return names, max((data["scorers"].get(n, 0) for n in names), default=0)
+    goals = {p: n for p, n in (data.get("scorers") or {}).items() if p != OWN_GOAL and n > 0} if data.get("scorers_recorded") else {}
+    top = max(goals.values(), default=0)
+    return sorted(p for p, n in goals.items() if n == top), top
+
+
 def all_time(conn) -> list[dict]:
     clubs_of: dict[str, dict[str, int]] = {}
     for _, _, _, data in _snapshots(conn):
@@ -146,6 +158,9 @@ def all_time(conn) -> list[dict]:
                 for p in t["players"]:
                     clubs_of.setdefault(p, {})
                     clubs_of[p][club] = clubs_of[p].get(club, 0) + 1
+    boots: Counter = Counter()
+    for _, _, _, data in _snapshots(conn):
+        boots.update(golden_boot(data)[0])
     by = {}
     for r in conn.execute("SELECT * FROM archive_players"):
         a = by.setdefault(r["player"], {"player": r["player"], "nights": 0, "titles": 0, "finals": 0, "podiums": 0,
@@ -172,6 +187,7 @@ def all_time(conn) -> list[dict]:
     out = []
     for a in by.values():
         gm = a.pop("goal_matches")
+        a["boots"] = boots.get(a["player"], 0)
         a["goals_per_match"] = round(a["goals"] / gm, 2) if a["goals"] is not None and gm else None
         a["clubs"] = [{"club": c, "nights": n} for c, n in
                       sorted(clubs_of.get(a["player"], {}).items(), key=lambda x: (-x[1], x[0].lower()))]
@@ -327,7 +343,7 @@ def _free_key(conn, base: str) -> str:
     return key
 
 
-def archive_current(conn) -> str:
+def archive_current(conn, stats: dict | None = None) -> str:
     if engine.champion_id(conn) is None:
         raise engine.TournamentError("Finish the tournament first: there's no champion yet.")
     key = db.get_setting(conn, "archive_key")
@@ -336,6 +352,8 @@ def archive_current(conn) -> str:
         key = _free_key(conn, time.strftime("%Y%m"))
     held = existing["held"] if existing else time.strftime("%Y-%m")
     data, players = snapshot_live(conn)
+    if stats:   # frozen with the night: awards, players, pairs, records (app/stats.py)
+        data["stats"] = stats
     save(conn, key=key, name=db.get_setting(conn, "tournament_name"), held=held, source="live", data=data,
          players=players)
     db.set_setting(conn, "archive_key", key)

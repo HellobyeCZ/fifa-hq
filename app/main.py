@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import archive, colours, config, db, engine, players, scoring, videos
+from . import archive, colours, config, db, engine, players, scoring, stats, videos
 
 CFG = config.load()
 conn = db.connect(config.DB_PATH)
@@ -269,6 +269,7 @@ async def lifespan(_app):
     for ip in lan_ips():
         print(f"    Big screen:        http://{ip}:{port}/screen")
         print(f"    Highlights:        http://{ip}:{port}/highlights")
+        print(f"    Stats and awards:  http://{ip}:{port}/stats")
         print(f"    Highlights reel:   http://{ip}:{port}/reel")
         print(f"    Archive:           http://{ip}:{port}/archive")
         print(f"    Phone control:     http://{ip}:{port}/remote\n")
@@ -337,6 +338,11 @@ def reel_page():
     return page("reel.html")
 
 
+@app.get("/stats", include_in_schema=False)
+def stats_page():
+    return page("stats.html")
+
+
 @app.get("/archive", include_in_schema=False)
 def archive_page():
     return page("archive.html")
@@ -360,6 +366,12 @@ async def ws_endpoint(ws: WebSocket):
 @app.get("/api/state")
 async def api_state():
     return build_state()
+
+
+@app.get("/api/stats")
+async def api_stats():
+    """Statistics and awards of the running tournament (confirmed matches only)."""
+    return stats.compute(build_state())
 
 
 @app.get("/api/network")
@@ -1114,7 +1126,7 @@ async def api_archive_get(key: str):
 @app.post("/api/archive/current", dependencies=[Depends(require_pin)])
 async def api_archive_current():
     try:
-        key = archive.archive_current(conn)
+        key = archive.archive_current(conn, stats.compute(build_state()))
     except engine.TournamentError as e:
         raise HTTPException(409, str(e))
     await changed()

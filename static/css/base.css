@@ -233,3 +233,24 @@ dialog.ask .acts { display: flex; justify-content: flex-end; gap: 0.6rem; margin
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
+
+/* the golden boot race and the awards: /stats, the TV's awards view and the archive (HQ.bootHtml, HQ.awardsHtml) */
+.race { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35em; }
+.race li { display: grid; grid-template-columns: minmax(0, 11em) minmax(0, 1fr); gap: 0.8em; align-items: center; }
+.race .who { text-align: right; line-height: 1.15; min-width: 0; }
+.race .who b { display: block; font-family: var(--display); font-weight: 900; font-size: 1.45em; overflow-wrap: anywhere; }
+.race .who span { color: var(--muted); font-size: 0.82em; }
+.race .lane { display: flex; align-items: center; gap: 0.6em; min-width: 0; }
+.race .bar { flex: none; width: calc((100% - 5em) * var(--share)); height: 1.9em; min-width: 0.4em; border-radius: 0 var(--r-sm) var(--r-sm) 0; background: var(--line-strong); border-left: 0.35em solid var(--c); }
+.race .n { font-family: var(--display); font-weight: 900; font-size: 1.7em; line-height: 1; }
+.race .first .who b { font-size: 2.3em; color: var(--amber); line-height: 0.95; }
+.race .first .bar { height: 3em; background: var(--amber); }
+.race .first .n { font-size: 2.8em; color: var(--amber); }
+.awards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 19em), 1fr)); column-gap: 2.4em; }
+.awards li { border-top: 1px solid var(--line-strong); padding: 0.75em 0 0.95em; min-width: 0; }
+.awards .a-name { color: var(--amber); font-weight: 600; }
+.awards .a-win { font-family: var(--display); font-weight: 900; font-size: 1.75em; line-height: 1.05; overflow-wrap: anywhere; }
+.awards .a-win .kit { min-height: 0.8em; margin-right: 0.3em; vertical-align: baseline; }
+.awards .a-value { font-weight: 600; }
+.awards .a-next { color: var(--muted); font-size: 0.9em; }
+@media (max-width: 560px) { .race li { grid-template-columns: minmax(0, 7em) minmax(0, 1fr); } .race .first .who b { font-size: 1.8em; } }

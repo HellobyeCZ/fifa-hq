@@ -240,7 +240,16 @@ def test_club_history_knows_the_round_lost_in():
     assert hist["Wolves"]["out_in"] is None
 
 
-TESTS = [test_club_history_knows_the_round_lost_in, test_club_names, test_club_stats, test_duplicate_player_names_refused, test_archive_lands_in_main_file, test_final_score_only_for_a_final, test_canonical, test_archive_current_needs_champion, test_snapshot_round_trip, test_rearchive_updates,
+def test_golden_boots():
+    """The award of a night with statistics; for older nights the most goals, shared when level, never own goals."""
+    old = {"scorers": {"Kuba": 5, "Ota": 5, "own goal": 9, "Eva": 2}, "scorers_recorded": True}
+    assert archive.golden_boot(old) == (["Kuba", "Ota"], 5)
+    assert archive.golden_boot({**old, "scorers_recorded": False}) == ([], 0)
+    night = {**old, "stats": {"awards": [{"key": "boot", "winners": [{"name": "Ota"}]}]}}
+    assert archive.golden_boot(night) == (["Ota"], 5)
+
+
+TESTS = [test_golden_boots, test_club_history_knows_the_round_lost_in, test_club_names, test_club_stats, test_duplicate_player_names_refused, test_archive_lands_in_main_file, test_final_score_only_for_a_final, test_canonical, test_archive_current_needs_champion, test_snapshot_round_trip, test_rearchive_updates,
          test_clear_then_new_key, test_all_time_null_vs_zero, test_save_replaces_players]
 
 if __name__ == "__main__":

@@ -223,7 +223,7 @@
       <label class="field">In-game player (optional)<input data-sheet="${m.id}:goals.${i}.footballer" value="${esc(g.footballer)}" maxlength="40" placeholder="e.g. Mbappe"></label></div>`).join("");
     const cardLines = d.cards.map((c, i) => `<div class="ms-line">
       <label class="field">Pair${sel(`cards.${i}.side`, c.side, ["home", "away"].map((s) => [s, sideName(m[s], true)]))}</label>
-      <label class="field">Card${sel(`cards.${i}.type`, c.type, [["yellow", "Yellow"], ["red", "Red"]])}</label>
+      ${c.type === "yellow" ? `<label class="field">Card${sel(`cards.${i}.type`, c.type, [["yellow", "Yellow"], ["red", "Red"]])}</label>` : ""}
       <label class="field">Player${sel(`cards.${i}.player`, c.player, [["", "Not named"], ...players(c.side).map((p) => [p, p])])}</label>
       <label class="field ms-min">Minute${num(`cards.${i}.minute`, c.minute, 'placeholder="–"')}</label>
       <button type="button" class="btn btn-quiet" data-act="ms-del-card" data-id="${m.id}" data-i="${i}">Remove</button></div>`).join("");
@@ -232,8 +232,8 @@
     return `<div class="ms stack" data-ms="${m.id}">
       <div class="ms-score">${stepper("home")}${stepper("away")}</div>
       ${d.goals.length ? `<h4>Goals</h4>${goalLines}` : ""}
-      <h4>Cards</h4>${cardLines || `<p class="muted">No cards.</p>`}
-      <div class="row">${["home", "away"].map((s) => `<button type="button" class="btn btn-quiet" data-act="ms-add-card" data-id="${m.id}" data-side="${s}">Add a card for ${esc(sideName(m[s], true))}</button>`).join("")}</div>
+      <h4>Red cards</h4>${cardLines || `<p class="muted">No red cards.</p>`}
+      <div class="row">${["home", "away"].map((s) => `<button type="button" class="btn btn-quiet" data-act="ms-add-card" data-id="${m.id}" data-side="${s}">Add a red card for ${esc(sideName(m[s], true))}</button>`).join("")}</div>
       ${m.status !== "live" ? `<div class="seg" role="radiogroup" aria-label="How the match was decided">${decOpt("", "Normal time")}${decOpt("et", "Extra time")}${decOpt("pens", "Penalties")}</div>
       ${d.decided === "pens" ? `<div class="score-in pens">
         <label class="field">Penalties${num("pen_home", d.pen_home, 'class="num-in"')}</label><span class="dash">–</span>
@@ -364,7 +364,7 @@
       const s = m[side];
       return type === "goal"
         ? `<button class="goal-btn ${side}" style="--c:${esc(sideColor(s))}" data-act="add-ev" data-side="${side}" data-type="goal" data-match="${m.id}">Goal ${esc(sideName(s, true))}${keyHint(m, side === "home" ? "G" : "H")}</button>`
-        : `<button class="btn" data-act="add-ev" data-side="${side}" data-type="yellow" data-match="${m.id}"><span class="ico ico-yellow"></span>Card ${esc(sideName(s, true))}</button>`;
+        : `<button class="btn" data-act="add-ev" data-side="${side}" data-type="red" data-match="${m.id}"><span class="ico ico-red"></span>Red card ${esc(sideName(s, true))}</button>`;
     };
     return `<section class="pitch live-match">
       <div class="row"><span class="chip chip-live">Live</span><span class="label">${esc(m.label)}</span>${m.clock ? `<span class="label num">${esc(m.clock)}</span>` : ""}</div>
@@ -693,6 +693,7 @@
         : item("/screen", "Big screen", "Standings, live score and replays. Open it on the second screen.")}
       ${item("/highlights", "Highlights", "Clips, match timelines and the goal of the tournament vote. For everyone.")}
       ${HAND() ? "" : item("/reel", "Highlights reel", "Every goal clip back to back, on a loop. For a TV or any spare screen.")}
+      ${item("/stats", "Stats and awards", "Golden boot, the other awards, every player and pair. For everyone.")}
       ${item("/archive", "Archive", "Past tournaments and all-time stats.")}
       ${item("/hq", "Control", "Run the tournament from a laptop or computer. Needs the PIN.")}
       ${item("/remote", "Phone control", "The same controls laid out for a phone, if you ever want them. Needs the PIN.")}
@@ -946,7 +947,7 @@
         render();
         break;
       }
-      case "ms-add-card": editDraft(m).cards.push({ id: null, side: b.dataset.side, type: "yellow", player: "", minute: "" }); render(); break;
+      case "ms-add-card": editDraft(m).cards.push({ id: null, side: b.dataset.side, type: "red", player: "", minute: "" }); render(); break;
       case "ms-del-card": editDraft(m).cards.splice(parseInt(b.dataset.i, 10), 1); render(); break;
       case "ms-discard": delete sheets[id]; sheetOpen.delete(id); render(); break;
       case "ms-save": {
@@ -1043,11 +1044,13 @@
   function openSheet(ctx) {
     sheetCtx = ctx;
     const m = byId[ctx.matchId];
-    document.getElementById("sheet-title").textContent = ctx.event ? "Edit event" : ctx.type === "goal" ? "Goal" : "Card";
+    document.getElementById("sheet-title").textContent = ctx.event ? "Edit event" : ctx.type === "goal" ? "Goal" : "Red card";
     document.getElementById("sheet-side").innerHTML = ["home", "away"].map((s) =>
       `<label><input type="radio" name="side" value="${s}" ${s === ctx.side ? "checked" : ""}><span class="dot" style="--c:${esc(sideColor(m[s]))}"></span>${esc(sideName(m[s], true))}</label>`).join("");
     const type = ctx.event ? ctx.event.type : ctx.type;
-    sform.querySelectorAll('input[name=type]').forEach((r) => { r.checked = r.value === type; r.disabled = !!ctx.event && r.value !== type; });
+    sform.querySelectorAll('input[name=type]').forEach((r) => {
+      if (r.value === "yellow") r.parentNode.hidden = type !== "yellow";   // not tracked: only to edit one entered before
+      r.checked = r.value === type; r.disabled = !!ctx.event && r.value !== type; });
     sform.player.value = ctx.event ? ctx.event.player : "";
     sform.minute.value = ctx.event && ctx.event.minute !== null ? ctx.event.minute : "";
     sform.footballer.value = ctx.event ? HQ.titleCase(ctx.event.footballer || "") : "";
