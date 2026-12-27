@@ -1,7 +1,8 @@
 """The scorer's controller colour from the video of a goal, by a vote (`attribution.vote`). Per frame: YOLO finds the
 footballers and the ball, `indicators` reads the marker above each footballer and `kit_colour` his shirt,
 `minimap.read` reads the game's mini-map; `tracking` follows the footballers across the window. Voters A and B
-use the mini-map's shot and shooter, C the picture's own kick (stage 2), D is logged only. Needs
+use the mini-map's shot and shooter, C the picture's own kick (stage 2), D is logged only; S
+answers when only one of the pair is in the picture. Needs
 requirements-vision.txt and the model file; `available()` says whether it can run.
 
 Ultralytics YOLO is AGPL-3.0, like this project."""
@@ -11,7 +12,7 @@ from . import attribution, frames as framesmod, minimap, tracking
 
 ROOT = Path(__file__).resolve().parent.parent
 MODEL = ROOT / "models" / "yolo" / "yolo11s.pt"
-BEFORE, AFTER = 4.0, 0.5   # seconds around the clock stopping (the shot is 1-3 s before; after it, celebrations)
+BEFORE, AFTER = 4.0, 0.5   # seconds around the ball being in the net (the shot is 0-3 s before; after, celebrations)
 FPS = 15
 PITCH = (0.11, 0.86)                  # the score display above and the name bars below are not the pitch
 RADAR = (0.414, 0.785, 0.586, 0.981)  # the mini-map, bottom centre (x0, y0, x1, y1 as fractions)
@@ -125,14 +126,15 @@ class Finder:
             b = attribution.voter_b(maps, seen, k, shapes, pair, fps, pooled)
             d = attribution.voter_d(maps, k, shapes, pair)
         c = attribution.voter_c(seen, fps, pair, others, k, pooled)
-        return attribution.vote(a, b, c, d)
+        s = attribution.voter_s(seen, k, pair, fps)
+        return attribution.settle(a, b, c, d, s)
 
-    def colour(self, seg_dir, segments, freeze: float | None, pair, others, levels: str = "as_tagged"):
-        """(colour or None, why) for the goal whose clock stopped at `freeze` (stream seconds), in the buffered
+    def colour(self, seg_dir, segments, ball_in: float | None, pair, others, levels: str = "as_tagged"):
+        """(colour or None, why) for the goal whose ball was in the net by `ball_in` (stream seconds), in the buffered
         video. Without that time it doesn't guess: looking past the goal finds the celebration, not the shot."""
-        if freeze is None:
-            return None, "the clock wasn't read stopped"
-        start, end = max(0.0, freeze - BEFORE), freeze + AFTER
+        if ball_in is None:
+            return None, "it isn't known when the ball went in"
+        start, end = max(0.0, ball_in - BEFORE), ball_in + AFTER
         chosen = [(n, s, e) for n, s, e in segments if e > start and s < end]
         if not chosen:
             return None, "no video buffered around the goal"

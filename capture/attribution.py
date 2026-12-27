@@ -208,6 +208,10 @@ NEAR_KICK = 0.2         # s around the kick in which B reads the pair's triangle
 ORDER_CHECKED = False   # B's left/right rule not yet checked on real frames (gate in the design): B doesn't vote
 KICK_MISMATCH = "the picture's kick is far from the mini-map's"
 VOTE_BACK = 0.3         # s before the kick read by voters A and B
+SOLO_BACK = 1.0         # s before the kick in which S looks at who is on the ball
+SOLO_MIN = 3            # frames he must be the nearest to the ball
+SEEN_MIN = 3            # readings that make a marker real ...
+SEEN_SHARE = 0.4        # ... in this share of his track's frames: a red advert board behind someone is read now and then
 KIT_MARGIN = 40.0       # BGR distance the right shape-to-pair pairing must win by
 
 
@@ -408,3 +412,49 @@ def vote(a, b, c, d) -> tuple[str | None, str]:
     if len(said) >= 2 and len(set(said)) == 1:
         return said[0], f"{len(said)} voters agree. {why}"
     return None, ("the voters disagree. " if len(set(said)) > 1 else "fewer than two voters. ") + why
+
+
+def controlled(frames, pair) -> set[str]:
+    """The colours of `pair` that a footballer really carries in these frames (tracked: `capture.tracking`)."""
+    length, read = {}, {}
+    for f in frames:
+        for p in f.people:
+            length[p.track] = length.get(p.track, 0) + 1
+            if p.colour in pair:
+                read[p.track, p.colour] = read.get((p.track, p.colour), 0) + 1
+    return {c for (t, c), n in read.items() if n >= SEEN_MIN and n >= SEEN_SHARE * length[t]}
+
+
+def voter_s(frames, k: int | None, pair, fps: float = 15.0) -> tuple[str | None, str]:
+    """S: only one of the scoring pair's colours is in the picture, and he is the nearest to the ball in the second
+    before the kick. The ball's carrier always has a marker when a person plays him, so a goal with no marker of the
+    pair at the ball is the computer's. With both partners in the picture it says nothing: the vote decides."""
+    if k is None:
+        return None, "no shot on the mini-map"
+    seen = controlled(frames, pair)
+    if len(seen) != 1:
+        return None, "both of the pair are in the picture" if seen else "none of the pair's markers is in the picture"
+    colour = seen.pop()
+    on = {}
+    for f in frames[max(0, k - int(SOLO_BACK * fps)):k + 2]:
+        near = [(hypot(b[0] - p.feet[0], b[1] - p.feet[1]) / p.height, p.colour) for b in f.balls for p in f.people if p.height > 0]
+        d, c = min(near, key=lambda x: x[0], default=(REACH + 1, None))
+        if d <= REACH and c:
+            on[c] = on.get(c, 0) + 1
+    n = on.get(colour, 0)
+    if n < SOLO_MIN:
+        return None, f"{colour} is alone in the picture but at the ball in only {n} frames"
+    if any(m >= n for c, m in on.items() if c != colour):
+        return None, "an opponent is at the ball as often"
+    return colour, f"only {colour} of the pair is in the picture, at the ball in {n} frames before the kick"
+
+
+def settle(a, b, c, d, s) -> tuple[str | None, str]:
+    """The vote; when it can't decide, S, unless a voter named the partner. When the two contradict each other: nothing."""
+    colour, why = vote(a, b, c, d)
+    said = {v[0] for v in (a, b, c) if v[0]}
+    if colour is None and s[0] and said <= {s[0]}:
+        return s[0], f"{s[1]}. {why}"
+    if colour and s[0] and s[0] != colour:
+        return None, f"the vote says {colour}, but {s[1]}. {why}"
+    return colour, f"{why}; S: {s[0] or 'no answer'} ({s[1]})"

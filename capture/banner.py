@@ -14,6 +14,8 @@ MINUTE = re.compile(r"^(?:(\d{1,3})(\+\d{1,2})?\s*['’°]|g[o0][oa]?l\s+(\d{1,3
 NAME_MINUTE = re.compile(r"^(.{3,}?)\s+(\d{1,3})(\+\d{1,2})?\s*['’°]$")
 LOOKALIKES = str.maketrans("АВЕКМНОРСТХаеокрсх", "ABEKMHOPCTXAEOKPCX")
 IGNORE = ("LIGUE", "UBER", "EATS", "PARIS SG", "SPORTS", "AIRWAYS", "QATAR", ".COM")
+CARD_WORDS = {"GOAL", "GOALS", "SHOT", "SHOTS", "RED", "YELLOW", "CARD", "RED CARD", "YELLOW CARD"}   # never a name
+GOALS = re.compile(r"^g[o0]als?$", re.I)   # FC 26's card: "1 GOAL" beside the photo, the name under it, no minute
 W, H = 1280, 720   # frames are read at this size whatever the source
 
 
@@ -22,7 +24,7 @@ def _name(text: str) -> str | None:
     t = "".join(c for c in t if not unicodedata.combining(c))   # Á, Ä and A are read for the same letter
     t = re.sub(r"\s+", " ", t.upper()).strip().rstrip(".-' ")
     letters = t.replace(" ", "").replace(".", "").replace("-", "").replace("'", "")
-    if len(t) < 3 or not t[0].isalpha() or not letters.isalpha() or any(word in t for word in IGNORE):
+    if t in CARD_WORDS or len(t) < 3 or not t[0].isalpha() or not letters.isalpha() or any(word in t for word in IGNORE):
         return None
     return t
 
@@ -32,7 +34,9 @@ def _dist(found: str, minute: int | None) -> int:
 
 
 def _in_frame(boxes, minute: int | None) -> tuple[int, str] | None:
-    """The scorer in one frame, as (minutes off the goal's minute, name), closest minute first. Three layouts:
+    """The scorer in one frame, as (minutes off the goal's minute, name), closest minute first. Four layouts:
+    FC 26's card ("1 SHOT" / "1 GOAL", the name under the photo to the left; no minute, so the caller ends the window
+    at the next goal),
     a "NAME 8'" line (within 1 minute: older scorers' lines linger under the score), a name beside a minute mark
     ("20' MBAPPE"), or a name stacked below one ("Goal 8'" / "Julián" / "Alvarez": the tallest line). A mark that
     lost its apostrophe ("Goal 8") only counts with a stacked name, so a bare word beside it can't pass."""
@@ -43,6 +47,12 @@ def _in_frame(boxes, minute: int | None) -> tuple[int, str] | None:
             found.append((_dist(hit.group(2), minute), _name(hit.group(1))))
     for m in boxes:
         text = m[4].strip()
+        if GOALS.match(text) and any(re.match(r"^sh[o0]ts?$", b[4].strip(), re.I) and 0 < m[1] - b[1] < 0.2
+                                     and abs(b[0] - m[0]) < 0.03 for b in boxes):
+            under = [b for b in boxes if 0.03 < m[0] - b[0] < 0.16 and 0.01 < b[1] - m[1] < 0.08 and _name(b[4])]
+            if len(under) == 1:
+                found.append((0, _name(under[0][4])))
+            continue
         hit = MINUTE.match(text)
         if not hit or _dist(hit.group(1) or hit.group(3), minute) > 2:
             continue

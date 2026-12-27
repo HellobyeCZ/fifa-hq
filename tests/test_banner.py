@@ -82,6 +82,21 @@ def test_stops_reading_once_sure():
     assert banner.scorer(frames(), 20) == "MBAPPE"
 
 
+FC26 = json.loads((Path(__file__).parent / "data" / "fc26_goal_card.json").read_text())["goals"]
+
+
+def test_fc26_goal_card():
+    """FC 26 shows a card after a goal: shots and goals in numbers, the name under the photo, no minute."""
+    for g in FC26:
+        assert banner.scorer(g["frames"], g["minute"]) == g["scorer"], (g["goal"], banner.scorer(g["frames"], g["minute"]))
+
+
+def test_a_red_card_is_not_a_scorer():
+    """The red-card card has a minute ("67'") with "RED" and "CARD" below it: never a goal's scorer."""
+    red = next(g for g in FC26 if g["goal"] == 12)
+    assert banner.scorer(red["frames"], 67) is None
+
+
 if __name__ == "__main__":
     test_reads_mbappe()
     test_reads_premier_league_layout()
@@ -94,5 +109,7 @@ if __name__ == "__main__":
     test_old_scorer_line_is_not_this_goal()
     test_apostrophe_less_needs_a_stacked_name()
     test_stops_reading_once_sure()
+    test_fc26_goal_card()
+    test_a_red_card_is_not_a_scorer()
     print("  not asserted: 25' ->", read(209.4), "| 87' ->", read(753.8))
     print("OK - banner")

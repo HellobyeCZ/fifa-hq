@@ -330,6 +330,63 @@ TESTS += [test_pass_then_first_time_shot_holds_back, test_kick_mismatch_blocks_t
           test_voter_c_needs_its_own_shot, test_voter_c_pooled_colour, test_vote]
 
 
+# ---------------------------------------------------------------- one of the pair in the picture (voter S)
+
+def solo_frames(colour_of, n=30, ball=lambda i: (0.80, 0.50), others=lambda i: []):
+    """One footballer (track 1) stands at the ball; `colour_of(i)` is his marker in frame i."""
+    out = []
+    for i in range(n):
+        p = person(0.80, 0.50, colour_of(i))
+        p.track = 1
+        out.append(Frame(i / FPS, [p] + others(i), [(*ball(i), 0.5)]))
+    return out
+
+
+def other(x, y, colour, track):
+    p = person(x, y, colour)
+    p.track = track
+    return p
+
+
+def test_solo_names_the_only_colour_at_the_ball():
+    from capture.attribution import voter_s
+    assert voter_s(solo_frames(lambda i: "red"), 20, ("red", "blue"), FPS)[0] == "red"
+
+
+def test_solo_holds_back():
+    from capture.attribution import voter_s
+    red = lambda i: "red"
+    say = lambda frames, k=20: voter_s(frames, k, ("red", "blue"), FPS)[0]
+    assert say(solo_frames(red), None) is None                                                  # no shot
+    assert say(solo_frames(lambda i: None)) is None                                             # the computer scored
+    assert say(solo_frames(lambda i: "yellow")) is None                                         # an opponent on the ball
+    assert say(solo_frames(red, ball=lambda i: (1.40, 0.50))) is None                           # not at the ball
+    assert say(solo_frames(red, others=lambda i: [other(0.3, 0.5, "blue", 2)])) is None         # his partner is there too
+    blue_a_moment = lambda i: [other(0.3, 0.5, "blue" if 10 <= i < 14 else None, 2)] if 10 <= i < 14 else []
+    assert say(solo_frames(red, others=blue_a_moment)) is None                                  # a partner seen briefly
+
+
+def test_solo_ignores_a_mark_from_the_advert_boards():
+    """A red board behind a footballer reads as a marker now and then; a real one is read in nearly every frame."""
+    from capture.attribution import voter_s
+    board = lambda i: [other(0.3, 0.2, "blue" if i % 6 == 0 else None, 2)]
+    assert voter_s(solo_frames(lambda i: "red", others=board), 20, ("red", "blue"), FPS)[0] == "red"
+
+
+def test_solo_never_overrules_a_voter():
+    from capture.attribution import settle
+    no, red, blue = (None, "can't"), ("red", "x"), ("blue", "x")
+    assert settle(no, no, no, no, red)[0] == "red"
+    assert settle(no, no, red, no, red)[0] == "red"
+    assert settle(no, no, blue, no, red)[0] is None
+    assert settle(blue, blue, no, no, red)[0] is None
+    assert settle(blue, blue, no, no, no)[0] == "blue"
+
+
+TESTS += [test_solo_names_the_only_colour_at_the_ball, test_solo_holds_back,
+          test_solo_ignores_a_mark_from_the_advert_boards, test_solo_never_overrules_a_voter]
+
+
 if __name__ == "__main__":
     for t in TESTS:
         t()

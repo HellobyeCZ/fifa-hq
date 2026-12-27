@@ -20,11 +20,13 @@ class Goal:
     goal_time: float     # stream seconds when the goal happened (best estimate)
     minute: int | None   # match minute as FC shows it
     detected_at: float   # stream seconds when the new score was accepted
-    freeze: float | None = None   # stream seconds when the stopped clock was first read (the ball went in), if read
+    freeze: float | None = None   # stream seconds when the stopped clock was first read, if read
+    ball_in: float | None = None  # stream seconds by which the ball was in the net: the shot is just before it
 
 
 class ScoreTracker:
     SCORE_FIRST_WINDOW = 12.0   # a celebration starting this soon after the new score means "score shown first"
+    SCORE_LAG = 1.0             # FC 26 shows the new score at least this long after the ball went in
     GAP_TO_SCORE = 30.0         # the new score shows this soon after a celebration that hid the display
 
     def __init__(self, hold_seconds=3.0, min_reads=3, min_gap=3.0, fallback_lead=4.0):
@@ -36,6 +38,7 @@ class ScoreTracker:
         self.base = (home, away) if home is not None and away is not None else None
         self.cand, self.cand_first, self.cand_reads = None, 0.0, 0
         self.last_seen_base = float("-inf")
+        self.last_seen_side = {"home": float("-inf"), "away": float("-inf")}   # that side's old score read alone
         self.hidden_since = None
         self.gaps: list[tuple[float, float]] = []
         self.clocks: list[tuple[float, int]] = []
@@ -86,6 +89,15 @@ class ScoreTracker:
             prev = (ts, c)
         return found
 
+    def _slowed(self) -> float | None:
+        """When the clock dropped from match speed (about 7x) to real time, in the seconds before the new score: FC 26
+        does that the moment the ball goes in. None when it kept its speed (other displays stop it instead)."""
+        near = [(ts, c) for ts, c in self.clocks if self.cand_first - 6 <= ts <= self.cand_first]
+        for ts, c in near:
+            if ts <= self.cand_first - 1 and near[-1][1] - c <= 1.5 * (near[-1][0] - ts) + 1:
+                return ts
+        return None
+
     def feed(self, t: float, r: Reading) -> Goal | None:
         if not r.visible:
             if self.hidden_since is None:
@@ -109,6 +121,10 @@ class ScoreTracker:
             score = (self.base[0] if r.home is None else r.home, self.base[1] if r.away is None else r.away)
         else:
             score = (r.home, r.away)
+        if self.base is not None:
+            for i, side in enumerate(("home", "away")):
+                if (r.home, r.away)[i] == self.base[i]:
+                    self.last_seen_side[side] = t
 
         if self.base is None:  # no known score yet: take the first one that holds
             if self._see(t, score):
@@ -124,8 +140,10 @@ class ScoreTracker:
         if not self._see(t, score):
             return None
 
+        side = "home" if dh else "away"
+        old_seen = max(self.last_seen_base, self.last_seen_side[side])
         after = [g for g in self.gaps if self.cand_first < g[0] <= self.cand_first + self.SCORE_FIRST_WINDOW]
-        before = [g for g in self.gaps if g[0] >= self.last_seen_base and g[1] <= self.cand_first + 0.001
+        before = [g for g in self.gaps if g[0] >= old_seen and g[1] <= self.cand_first + 0.001
                   and g[1] >= self.cand_first - self.GAP_TO_SCORE]
         if after:      # new score shown first, celebration right after
             goal_time = self.cand_first - self.lead
@@ -133,8 +151,16 @@ class ScoreTracker:
             goal_time = before[-1][0]
         else:
             goal_time = self.cand_first - self.lead
-        before = [c for ts, c in self.clocks if ts <= goal_time and c is not None]
+        freeze = self._stopped(goal_time, t)
+        # The new score showed first: the ball was in by then (FC 26 lets the clock run on, so the clock stopping can
+        # be seconds late). Hidden first: only the stopped clock says when.
+        shown_first = bool(after) or not before
+        marks = [m for m in (freeze, self.cand_first - self.SCORE_LAG if shown_first else None) if m is not None]
+        minute_at = self._slowed() if shown_first else None
+        if minute_at is None:
+            minute_at = goal_time
+        before = [c for ts, c in self.clocks if ts <= minute_at and c is not None]
         minute = before[-1] // 60 + 1 if before else None
-        goal = Goal("home" if dh else "away", score[0], score[1], goal_time, minute, t, self._stopped(goal_time, t))
+        goal = Goal(side, score[0], score[1], goal_time, minute, t, freeze, min(marks) if marks else None)
         self.base, self.last_seen_base, self.cand = score, t, None
         return goal

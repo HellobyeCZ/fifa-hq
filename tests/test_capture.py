@@ -568,6 +568,7 @@ def test_tracker_times_the_clock_stopping():
     g = feed_all(tr, steady(0, 20, 1200, 0, 0) + steady(20, 30, 1320, 1, 0))[0]   # never read stopped
     assert g.freeze is None
     assert flip(g).freeze is None and flip(Goal("home", 1, 0, 5.0, 3, 9.0, 4.5)).freeze == 4.5
+    assert flip(Goal("home", 1, 0, 5.0, 3, 9.0, 4.5, 4.0)).ball_in == 4.0
 
 
 TESTS += [test_tracker_times_the_clock_stopping, test_crop_option, test_client_set_footballer, test_banner_job_runs_after_the_window, test_banner_reading_does_not_block_the_frame_loop]
@@ -709,8 +710,8 @@ class FakeFinder:
     def __init__(self, answer=("blue", "blue on the ball 3 times")):
         self.answer, self.calls = answer, []
 
-    def colour(self, seg_dir, segments, freeze, pair, others, levels="as_tagged"):
-        self.calls.append((Path(seg_dir), freeze, pair, others, levels))
+    def colour(self, seg_dir, segments, ball_in, pair, others, levels="as_tagged"):
+        self.calls.append((Path(seg_dir), ball_in, pair, others, levels))
         return self.answer
 
 
@@ -759,11 +760,11 @@ def test_goal_makes_a_colour_job_only_when_it_can_tell():
         agent = Agent(HQ(links_match(links)), {"hold_seconds": 3, "before": 15, "after": 8, "buffer_minutes": 5},
                       seg_dir, Path(tempfile.mkdtemp()), log=lambda *a: None)
         agent.colour_finder = finder
-        agent.on_goal(G("home", 1, 0, 50.0, 10, 60.0, 52.0))
+        agent.on_goal(G("home", 1, 0, 50.0, 10, 60.0, 53.0, 52.0))
         assert bool(agent.colour_jobs) == made, (links, finder)
         if made:
             j = agent.colour_jobs[0]
-            assert (j.event_id, j.freeze, j.pair, j.others) == (11, 52.0, ("red", "blue"), ("violet", "yellow"))
+            assert (j.event_id, j.ball_in, j.pair, j.others) == (11, 52.0, ("red", "blue"), ("violet", "yellow"))
 
 
 def test_colour_job_keeps_its_video():
@@ -782,6 +783,82 @@ def test_colour_job_keeps_its_video():
 
 TESTS += [test_pair_colours, test_client_set_colour, test_colour_job_waits_for_the_shot_and_sends_the_colour,
           test_goal_makes_a_colour_job_only_when_it_can_tell, test_colour_job_keeps_its_video]
+
+
+def test_ball_in_when_the_score_shows_first():
+    """FC 26: the new score shows a second or two after the ball went in and the clock runs on until the celebration,
+    so the shot is timed from the score, not from the clock stopping."""
+    tr = ScoreTracker()
+    tr.reset(0, 0)
+    seq = steady(0, 50, 1213, 0, 0) + steady(50, 53, 1263, 1, 0) + frozen(53, 56, 1266, 1, 0) + hidden(56, 80)
+    g = feed_all(tr, seq)[0]
+    assert g.ball_in == 49, g
+    # its minute: the clock drops to real time when the ball goes in (35:58), though the score shows at 36:02
+    slow = [(549 + i / 2, R(f"{(2158 + i // 2) // 60:02d}:{(2158 + i // 2) % 60:02d}", 0 if i < 8 else 1, 0)) for i in range(16)]
+    tr = ScoreTracker()
+    tr.reset(0, 0)
+    g = feed_all(tr, steady(530, 549, 2044, 0, 0) + slow)[0]
+    assert g.minute == 36, g
+    # the clock read stopped before the new score: the earlier of the two
+    tr = ScoreTracker()
+    tr.reset(0, 0)
+    g = feed_all(tr, steady(0, 28, 1200, 0, 0) + frozen(28, 31, 1368, 0, 0) + frozen(31, 36, 1368, 1, 0) + hidden(36, 50))[0]
+    assert g.ball_in == 28, g
+
+
+def test_ball_in_when_the_display_hides_first():
+    """LaLiga: the score comes back after the celebration, so only the stopped clock says when; unread, nothing."""
+    tr = ScoreTracker()
+    tr.reset(0, 0)
+    g = feed_all(tr, steady(0, 28, 1200, 0, 0) + frozen(28, 31, 1368, 0, 0) + hidden(31, 45) + steady(45, 60, 1370, 0, 1))[0]
+    assert g.ball_in == 28, g
+    tr = ScoreTracker()
+    tr.reset(0, 0)
+    g = feed_all(tr, steady(0, 31, 1200, 0, 0) + hidden(31, 45) + steady(45, 60, 1370, 0, 1))[0]
+    assert g.ball_in is None, g
+
+
+def test_an_older_hidden_stretch_is_not_the_goal():
+    """The other side's 0 is never read (FC 26). A break hid the display, the old score was read again after it, and
+    then a goal came: it belongs just before the new score, not to the break (goal 3 of the first FC 26 match was
+    timed 40 s early)."""
+    tr = ScoreTracker()
+    tr.reset(2, 0)
+    seq = steady(0, 20, 900, 2, None) + hidden(20, 50) + steady(50, 60, 945, 2, None) + steady(60, 70, 955, 3, None)
+    g = feed_all(tr, seq)[0]
+    assert (g.home, g.away, g.goal_time) == (3, 0, 56.0), g
+
+
+def test_banner_window_ends_at_the_next_goal():
+    """The FC 26 card has no minute: a goal whose card was skipped must not take the next goal's name."""
+    from capture.tracker import Goal as G
+    agent = Agent(ColourHQ(), {"hold_seconds": 3, "before": 15, "after": 8, "buffer_minutes": 5},
+                  Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp()), log=lambda *a: None)
+    agent.client.live = lambda: links_match({})
+    agent.client.add_goal = lambda side, minute: 11
+    agent.on_goal(G("home", 1, 0, 100.0, 10, 108.0))
+    agent.on_goal(G("home", 2, 0, 124.0, 12, 132.0))
+    assert [j.until for j in agent.banner_jobs] == [124.0, 174.0], agent.banner_jobs
+
+
+def test_the_card_is_opened_by_name():
+    """macOS renumbers the cameras (an iPhone comes and goes), so a number can open the webcam: use the name."""
+    from capture import agent as mod
+    old = mod.recorder.list_devices
+    mod.recorder.list_devices = lambda: "\n".join(["AVFoundation video devices:", "[0] HD kamera FaceTime",
+                                                   "[1] StreamLine Mini+ GC311G2", "AVFoundation audio devices:",
+                                                   "[0] StreamLine Mini+ GC311G2"])
+    try:
+        assert mod.resolve_device("GC311") == "StreamLine Mini+ GC311G2"
+        assert mod.resolve_device("1") == "1"
+    finally:
+        mod.recorder.list_devices = old
+
+
+TESTS += [test_ball_in_when_the_score_shows_first, test_ball_in_when_the_display_hides_first,
+          test_an_older_hidden_stretch_is_not_the_goal, test_banner_window_ends_at_the_next_goal,
+          test_the_card_is_opened_by_name]
+
 
 if __name__ == "__main__":
     for t in TESTS:
