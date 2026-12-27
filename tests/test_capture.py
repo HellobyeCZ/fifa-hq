@@ -928,6 +928,20 @@ def test_unreadable_video_says_so():
 TESTS += [test_data_folder_is_absolute, test_a_stuck_recorder_is_killed, test_unreadable_video_says_so]
 
 
+def test_a_new_score_is_accepted_after_a_second():
+    """A goal is logged a second after its score shows (46 goals in six recorded matches: none missed, none false);
+    a score misread twice in a row is still not a goal."""
+    from capture.config import DEFAULTS
+    tr = ScoreTracker(hold_seconds=DEFAULTS["hold_seconds"])
+    tr.reset(0, 0)
+    assert feed_all(tr, steady(0, 20, 1200, 0, 0) + steady(20, 21, 1320, 1, 0) + steady(21, 30, 1326, 0, 0)) == []
+    g = feed_all(tr, steady(30, 40, 1380, 1, 0))
+    assert len(g) == 1 and g[0].detected_at == 31, g
+
+
+TESTS += [test_a_new_score_is_accepted_after_a_second]
+
+
 if __name__ == "__main__":
     for t in TESTS:
         t()

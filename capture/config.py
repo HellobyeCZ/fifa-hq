@@ -15,7 +15,7 @@ DEFAULTS = {
     "buffer_minutes": 5,
     "before": 15,               # clip starts this many seconds before the goal
     "after": 8,                 # and ends this many seconds after it
-    "hold_seconds": 3,
+    "hold_seconds": 1,          # a new score must be read this long (and three times) before it is a goal
     "bitrate": "6M",            # the clip buffer
     "analysis": True,           # also keep a high-quality copy for reading the player indicators
     "analysis_crf": 14,         # its quality (lower is better and bigger)
