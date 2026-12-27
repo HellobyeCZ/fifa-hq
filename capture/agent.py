@@ -22,6 +22,8 @@ from .tracker import Goal, ScoreTracker
 
 KICKOFF_WITHIN = 120   # a display whose clock is under 2:00 means a match has just started
 KICKOFF_READS = 3      # readings with the same two codes before kicking off on /hq
+RETRY = 5.0            # seconds of video between tries: a kick-off /hq refused, codes no waiting match has
+JUST_STARTED = 300     # a live match the agent never saw, kicked off within this: tapped by mistake
 
 
 def same_code(a: str | None, b: str | None) -> bool:
@@ -48,10 +50,15 @@ def orientation(live_match: dict, top_code: str | None, bottom_code: str | None)
     return None
 
 
+def fixtures_of(matches: list[dict], code1: str, code2: str) -> list[dict]:
+    """The matches waiting to be played between the clubs with these two codes."""
+    return [m for m in matches if m["status"] == "scheduled" and m["home"].get("team") and m["away"].get("team")
+            and orientation(m, code1, code2)]
+
+
 def find_fixture(matches: list[dict], code1: str, code2: str, console: int = 1) -> dict | None:
     """The waiting fixture between the clubs with these two codes; this console's first, then the earliest."""
-    found = [m for m in matches if m["status"] == "scheduled" and m["home"].get("team") and m["away"].get("team")
-             and orientation(m, code1, code2)]
+    found = fixtures_of(matches, code1, code2)
     found.sort(key=lambda m: ((m.get("console") or 1) != console, m.get("planned_start") or float("inf"), m["id"]))
     return found[0] if found else None
 
@@ -135,6 +142,16 @@ class LazyFinder:
 
 
 @dataclass
+class Waiting:
+    """The match on screen while /hq can't kick it off yet (the last one isn't confirmed): its goals are kept."""
+    codes: tuple[str, str]
+    match: dict
+    goals: list[Goal]
+    next_try: float
+    told: bool = False      # why it waits was said once
+
+
+@dataclass
 class ClipJob:
     goal: Goal
     event_id: int
@@ -153,7 +170,11 @@ class Agent:
         self.console = cfg.get("console", 1)
         self.swap = None          # True when the game's home side is the fixture's away pair
         self.kick = (None, 0)     # (codes on screen, readings) while waiting for a match to start
-        self.no_fixture = set()
+        self.no_fixture: dict[tuple[str, str], float] = {}   # codes no waiting match has -> when to look again
+        self.waiting: Waiting | None = None
+        self.stranger = ((None, None), 0)   # (codes that aren't the live match's, readings in a row)
+        self.strange = None       # those codes, once they are known to be another waiting match's: no goals then
+        self.seen_live = False    # the live match's own codes were read on screen
         self.fixed = cfg.get("match_id")   # an uploaded recording of one match: no kick-off, starts at 0-0
         self.jobs: list[ClipJob] = []
         self.banner_jobs: list[BannerJob] = []      # waiting for the video to reach goal + 50 s, or the next goal
@@ -176,6 +197,10 @@ class Agent:
         mid = self.live["id"] if self.live else None
         if mid != self.match_id:
             self.match_id = mid
+            self.strange, self.stranger, self.seen_live = None, ((None, None), 0), False
+            if self.waiting and self.live and orientation(self.live, *self.waiting.codes):
+                self._waited()   # its score is being followed already
+                return
             self.swap = None  # learnt from the codes on screen
             self.reader = ScoreReader()  # a new match may use another league's display
             if self.live:
@@ -187,9 +212,14 @@ class Agent:
 
     def on_reading(self, t: float, reading) -> None:
         self.poll()
-        if self.live is None and not self.fixed:
-            self._maybe_kick_off(reading)
-        elif self.swap is None and reading.home_code and reading.away_code:
+        if not self.fixed:
+            if self.waiting:
+                self._wait(t, reading)
+            elif self.live is None:
+                self._maybe_kick_off(t, reading)
+            else:
+                self._watch_codes(t, reading)
+        if self.live and self.swap is None and reading.home_code and reading.away_code:
             o = orientation(self.live, reading.home_code, reading.away_code)
             if o:
                 self.swap = o == "swapped"
@@ -197,7 +227,12 @@ class Agent:
                     self.tracker.reset(*self._baseline())
                     self.log(f"{reading.home_code} are at home in the game, so goals are turned round for /hq")
         goal = self.tracker.feed(t, reading)
-        if goal:
+        if goal and self.waiting:
+            self.waiting.goals.append(goal)
+            self.log(f"goal {goal.home}-{goal.away} kept for {' v '.join(self.waiting.codes)} until it is kicked off")
+        elif goal and self.strange:
+            self.log(f"goal {goal.home}-{goal.away} not logged: {' v '.join(self.strange)} is on screen, not the live match")
+        elif goal:
             self.on_goal(flip(goal) if self.swap else goal)
         self.run_jobs(t)
 
@@ -208,29 +243,124 @@ class Agent:
         h, a = self.live["home_goals"], self.live["away_goals"]
         return (a, h) if self.swap else (h, a)
 
-    def _maybe_kick_off(self, r) -> None:
-        """A match just started on screen: kick off its fixture on /hq, so live tracking starts by itself."""
+    def _maybe_kick_off(self, t: float, r) -> None:
+        """A match just started on screen: kick off its fixture on /hq, whichever is planned next, so live tracking
+        starts by itself. When /hq refuses (the last match isn't confirmed yet), follow it and keep trying."""
         if not (r.visible and r.clock_seconds is not None and r.clock_seconds < KICKOFF_WITHIN
                 and r.home_code and r.away_code):
             return
         codes = (r.home_code, r.away_code)
         self.kick = (codes, self.kick[1] + 1) if self.kick[0] == codes else (codes, 1)
-        if self.kick[1] < KICKOFF_READS or codes in self.no_fixture:
+        if self.kick[1] < KICKOFF_READS:
             return
-        try:
-            m = find_fixture(self.client.state()["matches"], *codes, console=self.console)
-            if not m:
-                self.no_fixture.add(codes)
-                self.log(f"{codes[0]} v {codes[1]} started, but no waiting fixture has those clubs (check the codes on the Teams tab)")
-                return
-            self.client.start(m["id"], self.console)
-            self.log(f"kick-off seen: started {m['home']['team']['name']} v {m['away']['team']['name']} on PS4 {self.console}")
-        except (HQError, OSError) as e:
-            self.no_fixture.add(codes)
-            self.log(f"couldn't kick off {codes[0]} v {codes[1]}: {e}")
+        m = self._waiting_match(t, codes)
+        if not m:
             return
         self.kick = (None, 0)
+        self.tracker.reset(0, 0)
+        self.waiting = Waiting(codes, m, [], t)
+        self._try_kick_off(t)
+
+    def _waiting_match(self, t: float, codes) -> dict | None:
+        """The fixture waiting to be played between the clubs on screen; asked again only every RETRY seconds."""
+        if t < self.no_fixture.get(codes, float("-inf")):
+            return None
+        try:
+            matches = self.client.state()["matches"]
+        except (HQError, OSError) as e:
+            self.no_fixture[codes] = t + RETRY
+            self.log(f"can't reach FIFA HQ: {e}")
+            return None
+        m = find_fixture(matches, *codes, console=self.console)
+        if m:
+            self.no_fixture.pop(codes, None)
+            pairs = lambda x: {x["home"]["team"]["id"], x["away"]["team"]["id"]}
+            if any(pairs(x) != pairs(m) for x in fixtures_of(matches, *codes)):
+                self.log(f"careful: more than one waiting match is {codes[0]} v {codes[1]} (two pairs with the same club). "
+                         f"Taking {m['home']['team']['name']} v {m['away']['team']['name']}, planned first")
+            return m
+        if codes not in self.no_fixture:
+            self.log(f"{codes[0]} v {codes[1]} is on screen, but no waiting match has those clubs (check the codes on the Teams tab)")
+        self.no_fixture[codes] = t + RETRY
+        return None
+
+    def _try_kick_off(self, t: float) -> None:
+        w = self.waiting
+        name = f"{w.match['home']['team']['name']} v {w.match['away']['team']['name']}"
+        try:
+            self.client.start(w.match["id"], self.console)
+        except (HQError, OSError) as e:
+            if not w.told:
+                w.told = True
+                self.log(f"{name} has started on screen, but /hq can't kick it off yet: {e} Its goals are kept until then.")
+            w.next_try = t + RETRY
+            return
+        self.log(f"kick-off seen: started {name} on PS4 {self.console}")
         self.poll(force=True)
+
+    def _wait(self, t: float, r) -> None:
+        """Following a match /hq couldn't kick off: try again, unless yet another match comes on screen."""
+        w = self.waiting
+        if r.home_code and r.away_code and not self._same_clubs(w.match, r):
+            self.kick = ((r.home_code, r.away_code), self.kick[1] + 1) if self.kick[0] == (r.home_code, r.away_code) \
+                else ((r.home_code, r.away_code), 1)
+            if self.kick[1] >= KICKOFF_READS and self._waiting_match(t, self.kick[0]):
+                if w.goals:
+                    self.log(f"{' v '.join(w.codes)} was never kicked off on /hq: enter its {len(w.goals)} goals by hand")
+                self.waiting = None
+            return
+        self.kick = (None, 0)
+        if t >= w.next_try:
+            self._try_kick_off(t)
+
+    def _waited(self) -> None:
+        """The match followed so far is live on /hq now: log the goals scored meanwhile."""
+        w, self.waiting = self.waiting, None
+        self.swap = orientation(self.live, *w.codes) == "swapped"
+        self.seen_live = True
+        self.log(f"live match: {self.live['home']['team']['name']} v {self.live['away']['team']['name']}")
+        for g in w.goals:
+            self.on_goal(flip(g) if self.swap else g)
+
+    @staticmethod
+    def _same_clubs(match: dict, r) -> bool:
+        return orientation(match, r.home_code, r.away_code) is not None
+
+    def _watch_codes(self, t: float, r) -> None:
+        """The clubs on screen aren't the live match's: matches are played in another order, or the last one was
+        never ended on /hq. Only a waiting match with both clubs counts (codes are misread, or typed wrong). At its
+        kick-off the live match gives way: ended when it was played, back to waiting when it was tapped by mistake."""
+        if not (r.home_code and r.away_code):
+            return
+        if self._same_clubs(self.live, r):
+            self.seen_live, self.strange, self.stranger = True, None, ((None, None), 0)
+            return
+        codes = (r.home_code, r.away_code)
+        self.stranger = (codes, self.stranger[1] + 1) if self.stranger[0] == codes else (codes, 1)
+        if self.stranger[1] < KICKOFF_READS or (self.strange != codes and not self._waiting_match(t, codes)):
+            return
+        if self.strange != codes:
+            self.strange = codes
+            self.log(f"{codes[0]} v {codes[1]} is on screen, not the live match: no goals are logged to that one")
+        if r.clock_seconds is None or r.clock_seconds >= KICKOFF_WITHIN:
+            return
+        old = self.live
+        name = f"{old['home']['team']['name']} v {old['away']['team']['name']}"
+        untouched = not old["events"] and not old["home_goals"] and not old["away_goals"]
+        fresh = time.time() - (old.get("started_at") or 0) < JUST_STARTED
+        try:
+            if untouched and fresh and not self.seen_live:
+                self.client.reset(old["id"])
+                self.log(f"{name} was kicked off but isn't being played: back to waiting")
+            else:
+                self.client.end(old["id"])
+                self.log(f"{name} is over: confirm its result on /hq")
+        except (HQError, OSError) as e:
+            self.log(f"couldn't end {name}: {e}")
+            return
+        self.poll(force=True)
+        self.kick = (codes, KICKOFF_READS)
+        self._maybe_kick_off(t, r)
 
     def on_goal(self, goal: Goal) -> None:
         self.poll(force=True)
@@ -383,12 +513,16 @@ class Agent:
         if self.jobs:
             keep_after = min(keep_after, min(j.start for j in self.jobs))
         pending = self.banner_jobs + self.colour_jobs + list(self._reading)
+        if self.waiting and self.waiting.goals:   # their clips, colours and names come after the kick-off
+            keep_after = min(keep_after, self.waiting.goals[0].goal_time - self.cfg["before"])
         if pending:
             keep_after = min(keep_after, min(keep_from(j) for j in pending))
         recorder.prune(self.seg_dir, recorder.read_segment_list(self.seg_dir / "segs.csv"), keep_after)
         if self.cfg.get("analysis"):
             hq = recorder.analysis_dir(self.seg_dir)
             keep_hq = t - self.cfg.get("analysis_seconds", 120)
+            if self.waiting and self.waiting.goals:
+                keep_hq = min(keep_hq, self.waiting.goals[0].goal_time - LOOK_BACK)
             if pending:
                 keep_hq = min(keep_hq, min(keep_from(j) for j in pending), min(j.goal_time - LOOK_BACK for j in pending))
             recorder.prune(hq, recorder.read_segment_list(hq / "segs.csv"), keep_hq)

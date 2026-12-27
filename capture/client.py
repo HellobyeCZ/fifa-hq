@@ -38,6 +38,13 @@ class HQClient:
     def start(self, match_id: int, console: int) -> None:
         self._call("POST", f"/api/matches/{match_id}/start", {"console": console})
 
+    def end(self, match_id: int) -> None:
+        self._call("POST", f"/api/matches/{match_id}/end")
+
+    def reset(self, match_id: int) -> None:
+        """Back to waiting. Only for a match kicked off by mistake: it deletes its events."""
+        self._call("POST", f"/api/matches/{match_id}/reset")
+
     def match(self, match_id: int) -> dict | None:
         return next((m for m in self.state()["matches"] if m["id"] == match_id), None)
 

@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -940,6 +941,160 @@ def test_a_new_score_is_accepted_after_a_second():
 
 
 TESTS += [test_a_new_score_is_accepted_after_a_second]
+
+
+# ---------------------------------------------------------------- matches played in another order than planned
+
+class NightHQ:
+    """The app's rules for one PS4: one live or unconfirmed match at a time; goals go to the live one."""
+
+    def __init__(self, *matches):
+        self.m, self.n = {m["id"]: m for m in matches}, 100
+
+    def state(self):
+        return {"matches": list(self.m.values())}
+
+    def match(self, mid):
+        return self.m[mid]
+
+    def live(self):
+        return next((m for m in self.m.values() if m["status"] == "live"), None)
+
+    def start(self, mid, console):
+        if any(m["status"] in ("live", "finished") for m in self.m.values() if m["id"] != mid):
+            raise HQError(409, "Finish and confirm the match on PS4 1 first.")
+        self.m[mid].update(status="live", started_at=time.time())
+
+    def end(self, mid):
+        assert self.m[mid]["status"] == "live"
+        self.m[mid]["status"] = "finished"
+
+    def reset(self, mid):
+        assert not self.m[mid]["events"]
+        self.m[mid].update(status="scheduled", started_at=None)
+
+    def add_goal(self, side, minute):
+        self.n += 1
+        m = self.live()
+        m[f"{side}_goals"] += 1
+        m["events"].append({"id": self.n, "type": "goal", "side": side, "clip": None})
+        return self.n
+
+    def score(self, mid):
+        return self.m[mid]["status"], self.m[mid]["home_goals"], self.m[mid]["away_goals"]
+
+
+def fixture(mid, home, away, status="scheduled", planned=None, started=None):
+    return {"id": mid, "status": status, "console": 1, "planned_start": planned or mid, "started_at": started,
+            "home": team(mid * 10, home, home), "away": team(mid * 10 + 1, away, away), "home_goals": 0, "away_goals": 0,
+            "events": [], "colours": {}}
+
+
+class Tv:
+    """Plays score displays into an agent."""
+
+    def __init__(self, hq):
+        self.t, self.said = 0.0, []
+        self.agent = Agent(hq, {"hold_seconds": 1, "before": 15, "after": 8, "buffer_minutes": 5}, Path(tempfile.mkdtemp()),
+                           Path(tempfile.mkdtemp()), log=lambda *a: self.said.append(" ".join(map(str, a))))
+        self.agent.poll_every = 0
+
+    def show(self, clock, home, away, h, a, seconds=6):
+        c = int(clock.split(":")[0]) * 60 + int(clock.split(":")[1])
+        for i in range(int(seconds * 2)):
+            s = c + i * 3
+            self.agent.on_reading(self.t, Reading(f"{s // 60:02d}:{s % 60:02d}", s, h, a, home, away))
+            self.t += 0.5
+
+
+def test_reordered_match_is_the_one_kicked_off():
+    hq = NightHQ(fixture(1, "ATM", "PSG"), fixture(2, "MCI", "RMA"), fixture(3, "BAR", "LIV"))
+    Tv(hq).show("00:01", "LIV", "BAR", 0, 0)
+    assert [hq.score(i)[0] for i in (1, 2, 3)] == ["scheduled", "scheduled", "live"]
+
+
+def test_goals_never_go_to_the_previous_match():
+    """The last match was never ended on /hq and the next one is on screen: the old one is ended, and once somebody
+    confirms it the new one is kicked off with the goals scored meanwhile."""
+    hq = NightHQ(fixture(1, "ATM", "PSG"), fixture(2, "MCI", "RMA"))
+    tv = Tv(hq)
+    tv.show("00:01", "ATM", "PSG", 0, 0)
+    tv.show("30:00", "ATM", "PSG", 1, 0)
+    assert hq.score(1) == ("live", 1, 0)
+    tv.show("00:01", "RMA", "MCI", 0, 0)                       # the next match, the other way round
+    assert hq.score(1) == ("finished", 1, 0) and hq.score(2)[0] == "scheduled"
+    tv.show("10:00", "RMA", "MCI", 1, 0)
+    tv.show("20:00", "RMA", "MCI", 1, 1)
+    assert hq.score(1) == ("finished", 1, 0), "goals went to the old match"
+    assert any("confirm" in x.lower() for x in tv.said), tv.said
+    hq.m[1]["status"] = "confirmed"
+    tv.show("21:00", "RMA", "MCI", 1, 1)
+    assert hq.score(2) == ("live", 1, 1), hq.score(2)
+    assert [e["side"] for e in hq.m[2]["events"]] == ["away", "home"]
+    assert len(tv.agent.jobs) + len(tv.agent.banner_jobs) >= 4      # their clips and names are still looked for
+    tv.show("30:00", "RMA", "MCI", 2, 1)
+    assert hq.score(2) == ("live", 1, 2) and len(hq.m[2]["events"]) == 3
+
+
+def test_unconfirmed_match_only_delays_the_next():
+    hq = NightHQ(fixture(1, "ATM", "PSG", status="finished"), fixture(2, "MCI", "RMA"))
+    tv = Tv(hq)
+    tv.show("00:01", "MCI", "RMA", 0, 0)
+    assert hq.score(2)[0] == "scheduled"
+    tv.show("05:00", "MCI", "RMA", 1, 0, seconds=20)
+    assert sum("can't kick it off" in x for x in tv.said) == 1, tv.said     # said once, tried again quietly
+    hq.m[1]["status"] = "confirmed"
+    tv.show("06:00", "MCI", "RMA", 1, 0)
+    assert hq.score(2) == ("live", 1, 0)
+
+
+def test_wrong_match_kicked_off_by_hand_goes_back():
+    """Somebody tapped Kick off on the planned match, but another pair plays: nothing happened in it yet."""
+    hq = NightHQ(fixture(1, "ATM", "PSG", status="live", started=time.time() - 20), fixture(2, "MCI", "RMA"))
+    Tv(hq).show("00:01", "MCI", "RMA", 0, 0)
+    assert hq.score(1)[0] == "scheduled" and hq.score(2)[0] == "live"
+
+
+def test_a_played_goalless_match_is_ended_not_reset():
+    hq = NightHQ(fixture(1, "ATM", "PSG"), fixture(2, "MCI", "RMA"))
+    tv = Tv(hq)
+    tv.show("00:01", "ATM", "PSG", 0, 0)
+    tv.show("88:00", "ATM", "PSG", 0, 0)
+    tv.show("00:01", "MCI", "RMA", 0, 0)
+    assert hq.score(1)[0] == "finished"
+
+
+def test_unknown_codes_change_nothing():
+    """Misread or wrongly typed codes: only a waiting match with both clubs can take over."""
+    hq = NightHQ(fixture(1, "ATM", "PSG", status="live", started=time.time() - 20), fixture(2, "MCI", "RMA"))
+    tv = Tv(hq)
+    tv.show("00:01", "EA", "FC26", 0, 0)
+    tv.show("05:00", "ATL", "PAR", 0, 0)
+    tv.show("10:00", "ATL", "PAR", 1, 0)
+    assert hq.score(1) == ("live", 1, 0) and hq.score(2)[0] == "scheduled"
+
+
+def test_another_match_seen_late_gets_no_goals_in_the_live_one():
+    """The agent was started in the middle of a match that isn't the live one: it says so and logs nothing."""
+    hq = NightHQ(fixture(1, "ATM", "PSG", status="live", started=time.time() - 900), fixture(2, "MCI", "RMA"))
+    tv = Tv(hq)
+    tv.show("40:00", "MCI", "RMA", 0, 0)
+    tv.show("50:00", "MCI", "RMA", 1, 0)
+    assert hq.score(1) == ("live", 0, 0) and any("RMA" in x for x in tv.said), tv.said
+
+
+def test_two_pairs_with_one_club_are_pointed_out():
+    hq = NightHQ(fixture(1, "ATM", "PSG"), fixture(2, "ATM", "PSG"))
+    tv = Tv(hq)
+    tv.show("00:01", "ATM", "PSG", 0, 0)
+    assert hq.score(1)[0] == "live" and any("same club" in x for x in tv.said), tv.said
+
+
+NIGHT = [test_two_pairs_with_one_club_are_pointed_out, test_reordered_match_is_the_one_kicked_off, test_goals_never_go_to_the_previous_match,
+         test_unconfirmed_match_only_delays_the_next, test_wrong_match_kicked_off_by_hand_goes_back,
+         test_a_played_goalless_match_is_ended_not_reset, test_unknown_codes_change_nothing,
+         test_another_match_seen_late_gets_no_goals_in_the_live_one]
+TESTS += NIGHT
 
 
 if __name__ == "__main__":

@@ -101,7 +101,7 @@ Setup: PS4 (HDCP off) → AVerMedia GC311G2 → HDMI out to the TV, USB to the M
 
 1. Start FIFA HQ as usual (`bash start-mac.command`).
 2. In a second Terminal window: `bash start-capture.command`. The first time, macOS asks to allow camera and microphone access for Terminal: allow it.
-3. Just play: when the match starts on screen, the agent recognises the two clubs by their codes (MCI, MIL…) and kicks off that fixture on `/hq` by itself (you can also kick off by hand). It also works out which pair is at home in the game, so goals go to the right pair. If someone already tapped the goal, it doesn't add a second one, it just attaches the clip.
+3. Just play: when the match starts on screen, the agent recognises the two clubs by their codes (MCI, MIL…) and kicks off that fixture on `/hq` by itself (you can also kick off by hand). **Matches in another order than planned are fine:** the clubs on the score display decide, so just play. If the last match is still open on `/hq`, the agent ends it when the next one starts; confirm its result, and the new match is kicked off with the goals scored meanwhile. Give every pair its own club: two pairs with the same club can't be told apart. It also works out which pair is at home in the game, so goals go to the right pair. If someone already tapped the goal, it doesn't add a second one, it just attaches the clip.
 
 **No capture card?** Record the match any way you like and upload it on `/hq` (Upload the match video, on the match). The same agent reads it: a match not yet played gets its goals and clips, ready to confirm; a confirmed match keeps its score and gets a clip on each goal.
 
