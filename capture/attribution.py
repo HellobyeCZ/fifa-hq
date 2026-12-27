@@ -425,28 +425,41 @@ def controlled(frames, pair) -> set[str]:
     return {c for (t, c), n in read.items() if n >= SEEN_MIN and n >= SEEN_SHARE * length[t]}
 
 
-def voter_s(frames, k: int | None, pair, fps: float = 15.0) -> tuple[str | None, str]:
-    """S: only one of the scoring pair's colours is in the picture, and he is the nearest to the ball in the second
-    before the kick. The ball's carrier always has a marker when a person plays him, so a goal with no marker of the
-    pair at the ball is the computer's. With both partners in the picture it says nothing: the vote decides."""
-    if k is None:
-        return None, "no shot on the mini-map"
-    seen = controlled(frames, pair)
-    if len(seen) != 1:
-        return None, "both of the pair are in the picture" if seen else "none of the pair's markers is in the picture"
-    colour = seen.pop()
+def _at_ball(frames, k: int, fps: float) -> dict[str, int]:
+    """How many frames of the second up to frame `k` each marker colour was the nearest to the ball."""
     on = {}
     for f in frames[max(0, k - int(SOLO_BACK * fps)):k + 2]:
         near = [(hypot(b[0] - p.feet[0], b[1] - p.feet[1]) / p.height, p.colour) for b in f.balls for p in f.people if p.height > 0]
         d, c = min(near, key=lambda x: x[0], default=(REACH + 1, None))
         if d <= REACH and c:
             on[c] = on.get(c, 0) + 1
-    n = on.get(colour, 0)
-    if n < SOLO_MIN:
-        return None, f"{colour} is alone in the picture but at the ball in only {n} frames"
-    if any(m >= n for c, m in on.items() if c != colour):
-        return None, "an opponent is at the ball as often"
-    return colour, f"only {colour} of the pair is in the picture, at the ball in {n} frames before the kick"
+    return on
+
+
+def voter_s(frames, k: int | None, pair, fps: float = 15.0) -> tuple[str | None, str]:
+    """S: only one of the scoring pair's colours is in the picture, and he is the nearest to the ball in the second
+    before the kick; when the kick isn't known (the mini-map faded, or its kick is off), in the last second any
+    marker was at the ball. The ball's carrier always has a marker when a person plays him, so a goal with no marker
+    of the pair at the ball is the computer's. With both partners in the picture it says nothing: the vote decides."""
+    seen = controlled(frames, pair)
+    if len(seen) != 1:
+        return None, "both of the pair are in the picture" if seen else "none of the pair's markers is in the picture"
+    colour = seen.pop()
+    if k is not None:
+        on = _at_ball(frames, k, fps)
+        n = on.get(colour, 0)
+        if n >= SOLO_MIN:
+            if any(m >= n for c, m in on.items() if c != colour):
+                return None, "an opponent is at the ball as often"
+            return colour, f"only {colour} of the pair is in the picture, at the ball in {n} frames before the kick"
+    for last in range(len(frames) - 2, int(SOLO_BACK * fps) - 1, -1):   # who was at the ball last
+        on = _at_ball(frames, last, fps)
+        n = on.get(colour, 0)
+        if any(m >= SOLO_MIN and m >= n for c, m in on.items() if c not in pair):
+            return None, "an opponent was at the ball last"
+        if n >= SOLO_MIN:
+            return colour, f"only {colour} of the pair is in the picture and the last at the ball ({n} frames)"
+    return None, f"{colour} is alone in the picture but never at the ball"
 
 
 def settle(a, b, c, d, s) -> tuple[str | None, str]:

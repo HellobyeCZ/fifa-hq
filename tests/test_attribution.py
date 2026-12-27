@@ -357,7 +357,6 @@ def test_solo_holds_back():
     from capture.attribution import voter_s
     red = lambda i: "red"
     say = lambda frames, k=20: voter_s(frames, k, ("red", "blue"), FPS)[0]
-    assert say(solo_frames(red), None) is None                                                  # no shot
     assert say(solo_frames(lambda i: None)) is None                                             # the computer scored
     assert say(solo_frames(lambda i: "yellow")) is None                                         # an opponent on the ball
     assert say(solo_frames(red, ball=lambda i: (1.40, 0.50))) is None                           # not at the ball
@@ -385,6 +384,29 @@ def test_solo_never_overrules_a_voter():
 
 TESTS += [test_solo_names_the_only_colour_at_the_ball, test_solo_holds_back,
           test_solo_ignores_a_mark_from_the_advert_boards, test_solo_never_overrules_a_voter]
+
+
+def test_solo_without_a_kick_takes_the_last_at_the_ball():
+    """The mini-map is often faded, or its kick is off: then whoever of the pair was last at the ball."""
+    from capture.attribution import voter_s
+    red = lambda i: "red"
+    leaves = lambda i: (0.80, 0.50) if i < 15 else (1.40, 0.50)      # the ball goes in at frame 15
+    assert voter_s(solo_frames(red, ball=leaves), None, ("red", "blue"), FPS)[0] == "red"
+    assert voter_s(solo_frames(red, ball=leaves), 29, ("red", "blue"), FPS)[0] == "red"    # a kick placed too late
+
+
+def test_solo_without_a_kick_still_holds_back():
+    from capture.attribution import voter_s
+    red, leaves = lambda i: "red", lambda i: (0.80, 0.50) if i < 12 else (1.40, 0.50)
+    say = lambda frames: voter_s(frames, None, ("red", "blue"), FPS)[0]
+    assert say(solo_frames(lambda i: None)) is None                                              # the computer scored
+    assert say(solo_frames(red, ball=lambda i: (1.40, 0.50))) is None                            # never at the ball
+    assert say(solo_frames(red, others=lambda i: [other(0.3, 0.5, "blue", 2)])) is None          # his partner is there
+    rival = lambda i: [other(1.40, 0.50, "yellow", 3)]
+    assert say(solo_frames(red, ball=leaves, others=rival)) is None                              # an opponent had it after
+
+
+TESTS += [test_solo_without_a_kick_takes_the_last_at_the_ball, test_solo_without_a_kick_still_holds_back]
 
 
 if __name__ == "__main__":

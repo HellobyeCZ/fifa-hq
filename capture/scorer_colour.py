@@ -6,6 +6,7 @@ answers when only one of the pair is in the picture. Needs
 requirements-vision.txt and the model file; `available()` says whether it can run.
 
 Ultralytics YOLO is AGPL-3.0, like this project."""
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import attribution, frames as framesmod, minimap, tracking
@@ -22,6 +23,12 @@ PERSON_MAX_H = 0.25                   # of the picture's height: bigger is a clo
 
 WHITE_R = 5 / 720          # the patch looked at around a ball guess: radius, of the picture's height
 WHITE_MIN = 2              # white pixels needed in it, at 720p (scaled with the picture's area)
+WHITE_CLEAR = 35           # and at 1080p, where the ball shows clearly: balls have 39 and more, the light middle of a
+                           # controller triangle, a boot or a glove up to 29
+BALL_ASPECT = 1.7          # width / height at most: the penalty spot, flat on the grass, is 1.9 and more, balls to 1.5
+STRIP = (0.09, 0.92)       # the rows of the picture the model gets: the stands above cost time and hold no player
+POOL = ThreadPoolExecutor(4)   # reading the triangles, shirts and mini-map: OpenCV works side by side
+BATCH = 4                  # pictures per call: the graphics chip works better on a few at once
 
 
 def looks_white(img, cx: float, cy: float) -> bool:
@@ -29,6 +36,7 @@ def looks_white(img, cx: float, cy: float) -> bool:
     boots, the coloured triangles) aren't white; measured on 385 guesses labelled by eye in the 720p final: 24 of
     25 real balls kept, 320 of 360 false ones dropped. (An orange winter ball would be dropped too.)"""
     import cv2
+    from . import indicators
     h = img.shape[0]
     r = max(2, round(WHITE_R * h))
     x, y = int(round(cx)), int(round(cy))
@@ -37,7 +45,13 @@ def looks_white(img, cx: float, cy: float) -> bool:
         return False
     hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
     white = int(((hsv[..., 1] < 70) & (hsv[..., 2] > 170)).sum())
-    return white >= WHITE_MIN * (h / 720) ** 2
+    return white >= (WHITE_CLEAR * (h / 1080) ** 2 if h >= indicators.CLEAR_FROM else WHITE_MIN * (h / 720) ** 2)
+
+
+def ball_like(img, box) -> bool:
+    """Whether a ball guess (pixels: x0, y0, x1, y1) can be the ball: as good as round, with white in it."""
+    x0, y0, x1, y1 = box
+    return x1 - x0 <= BALL_ASPECT * (y1 - y0) and looks_white(img, (x0 + x1) / 2, (y0 + y1) / 2)
 
 
 def available(model: Path = MODEL) -> str | None:
@@ -88,16 +102,28 @@ class Finder:
 
     def detect(self, img, t: float) -> attribution.Frame:
         """One picture (BGR array) as footballers with their markers and ball candidates, in frame heights."""
+        return self.detect_all([(img, t)])[0]
+
+    def detect_all(self, pictures) -> list[attribution.Frame]:
+        """The same for a few pictures of one size at once: [(BGR array, stream seconds)]."""
+        import numpy as np
+        h, w = pictures[0][0].shape[:2]
+        top, bottom = int(STRIP[0] * h), int(STRIP[1] * h)
+        found = self.model.predict([np.ascontiguousarray(img[top:bottom]) for img, _ in pictures], imgsz=self.imgsz, conf=0.05,
+                                   classes=[0, 32], device=self.device, quantize=16 if self.device == "mps" else None, verbose=False)
+        return list(POOL.map(lambda x: self._frame(*x[0], x[1], top), zip(pictures, found)))
+
+    @staticmethod
+    def _frame(img, t: float, r, top: int) -> attribution.Frame:
         from . import indicators
         h, w = img.shape[:2]
-        r = self.model.predict(img, imgsz=self.imgsz, conf=0.05, classes=[0, 32], device=self.device, verbose=False)[0]
         f = attribution.Frame(t)
         for c, p, b in zip(r.boxes.cls.tolist(), r.boxes.conf.tolist(), r.boxes.xyxy.tolist()):
-            x0, y0, x1, y1 = b
+            x0, y0, x1, y1 = b = [b[0], b[1] + top, b[2], b[3] + top]
             cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
             if not on_pitch(cx, cy, w, h):
                 continue
-            if int(c) == 32 and x1 - x0 <= BALL_MAX_W * w and looks_white(img, cx, cy):
+            if int(c) == 32 and x1 - x0 <= BALL_MAX_W * w and ball_like(img, b):
                 f.balls.append((cx / h, cy / h, p))
             elif int(c) == 0 and p >= 0.25 and y1 - y0 <= PERSON_MAX_H * h:
                 f.people.append(attribution.Person((x0 / h, y0 / h, x1 / h, y1 / h), indicators.marker(img, b),
@@ -108,9 +134,19 @@ class Finder:
         """(picture readings, mini-map) per frame."""
         import numpy as np
         w, h = size
-        for i, buf in enumerate(pictures):
-            img = np.frombuffer(buf, np.uint8).reshape(h, w, 3)
-            yield self.detect(img, t0 + i / fps), minimap.read(img)
+        few, i = [], 0
+        for buf in pictures:
+            few.append((np.frombuffer(buf, np.uint8).reshape(h, w, 3), t0 + i / fps))
+            i += 1
+            if len(few) == BATCH:
+                yield from self._read(few)
+                few = []
+        if few:
+            yield from self._read(few)
+
+    def _read(self, few):
+        maps = POOL.map(lambda x: minimap.read(x[0]), few)   # on the processor, while the graphics chip runs the model
+        yield from zip(self.detect_all(few), maps)
 
     def decide(self, seen, maps, pair, others, fps: float = FPS):
         """The vote over one goal's readings."""

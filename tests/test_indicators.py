@@ -179,7 +179,28 @@ def test_a_scrap_of_flag_is_not_a_triangle_at_1080p():
     assert marker(img, box) == "red"
 
 
-TESTS = [test_a_scrap_of_flag_is_not_a_triangle_at_1080p, test_kit_colour, test_white_ball, test_reads_each_colour, test_no_marker, test_ignores_things_that_are_not_the_triangle, test_reads_the_tiny_720p_marker,
+def test_the_penalty_spot_is_not_the_ball():
+    """The spot is painted flat on the grass, so the camera sees it twice as wide as tall; the ball is round.
+    Measured on 357 finds in the first live test: balls up to 1.5, spots from 1.9."""
+    from capture.scorer_colour import ball_like
+    img = pitch(1920, 1080)
+    cv2.ellipse(img, (600, 500), (7, 2), 0, 0, 360, (235, 240, 235), -1)
+    assert not ball_like(img, (592, 496.5, 608, 503.5))
+    cv2.circle(img, (900, 500), 6, (240, 240, 240), -1)
+    assert ball_like(img, (893, 493, 907, 507))
+
+
+def test_a_controller_triangle_is_not_the_ball():
+    """The small triangles with a light middle: some white pixels, far fewer than a ball at 1080p."""
+    from capture.scorer_colour import ball_like
+    img = pitch(1920, 1080)
+    pts = lambda g: np.array([[600 - g, 500 - g // 2 - 2], [600 + g, 500 - g // 2 - 2], [600, 500 + g]], np.int32)
+    cv2.fillConvexPoly(img, pts(6), (60, 40, 200))
+    cv2.fillConvexPoly(img, pts(3), (235, 230, 245))
+    assert not ball_like(img, (594, 494, 607, 506))
+
+
+TESTS = [test_the_penalty_spot_is_not_the_ball, test_a_controller_triangle_is_not_the_ball, test_a_scrap_of_flag_is_not_a_triangle_at_1080p, test_kit_colour, test_white_ball, test_reads_each_colour, test_no_marker, test_ignores_things_that_are_not_the_triangle, test_reads_the_tiny_720p_marker,
          test_not_another_footballers_marker, test_not_a_letter_on_a_board, test_scales_with_the_footballer]
 
 if __name__ == "__main__":
