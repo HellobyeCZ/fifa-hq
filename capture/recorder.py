@@ -82,10 +82,14 @@ def ffmpeg_command(source: Source, out_dir: Path, cfg: dict) -> list[str]:
         rate = ["-r", f"{round(30 if fps == 'auto' else fps, 2):g}"]
         if cfg.get("pixel_format"):
             cmd += ["-pixel_format", cfg["pixel_format"]]
-        cmd += ["-i", f"{source.value}:{audio}"]
+        if cfg.get("sound_pipe"):   # recorded by capture.sound: avfoundation in ffmpeg loses about 15% of the card's sound
+            cmd += ["-i", f"{source.value}:none", "-thread_queue_size", "1024", "-f", "s16le", "-ar", "48000", "-ac", "2",
+                    "-i", cfg["sound_pipe"]]
+        else:
+            cmd += ["-i", f"{source.value}:{audio}"]
     else:
         cmd += ["-i", source.value]
-    cmd += ["-map", "0:v:0", "-map", "0:a:0?",
+    cmd += ["-map", "0:v:0", "-map", "1:a:0" if source.kind == "device" and cfg.get("sound_pipe") else "0:a:0?",
             "-c:v", "h264_videotoolbox", *rate, "-b:v", cfg.get("bitrate", "6M"), "-pix_fmt", "yuv420p",
             "-force_key_frames", f"expr:gte(t,n_forced*{n})", "-c:a", "aac", "-b:a", "160k",
             "-f", "segment", "-segment_time", str(n), "-segment_format", "mpegts",

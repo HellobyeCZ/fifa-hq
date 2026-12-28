@@ -592,6 +592,22 @@ def fmt(t: float) -> str:
     return f"{t // 60:02d}:{t % 60:02d}"
 
 
+def open_sound(cfg: dict, source, seg_dir: Path):
+    """The card's sound, recorded through macOS and handed to ffmpeg (`cfg["sound_pipe"]`); None for a file, when the
+    sound is turned off (`audio_device` "none"), or when macOS refuses (then ffmpeg records it itself)."""
+    if source.kind != "device" or cfg.get("audio_device") == "none":
+        return None
+    from . import sound
+    try:
+        heard = sound.Sound(cfg.get("audio_device") or source.value)
+    except (OSError, AttributeError) as e:
+        print(f"sound: {e}; ffmpeg records it instead, with small gaps")
+        return None
+    cfg["sound_pipe"] = sound.make_fifo(seg_dir)
+    threading.Thread(target=heard.feed, args=(cfg["sound_pipe"], sound.LEAD), daemon=True).start()
+    return heard
+
+
 def stop(proc, wait: float = 5) -> None:
     """End the recording; one that doesn't stop is killed, or it would live on and hold the capture card."""
     if proc.poll() is None:
@@ -679,6 +695,7 @@ def main(argv=None) -> int:
     size = w * h * 4
     print(f"Capture agent: reading {'file ' + args.file if args.file else 'device ' + source.value}, "
           f"FIFA HQ at {client.base}. Ctrl+C to stop.")
+    listening = open_sound(cfg, source, seg_dir)
     proc = subprocess.Popen(recorder.ffmpeg_command(source, seg_dir, cfg), stdout=subprocess.PIPE)
     i = 0
     try:
@@ -692,6 +709,8 @@ def main(argv=None) -> int:
         print("\nstopping")
     finally:
         stop(proc)
+        if listening:
+            listening.close()
         agent.run_jobs(i / fps, final=True)
         if not args.keep_segments:
             shutil.rmtree(seg_dir, ignore_errors=True)

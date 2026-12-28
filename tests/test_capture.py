@@ -869,6 +869,9 @@ def test_card_sound_comes_from_the_card_by_default():
     from capture.recorder import Source, ffmpeg_command
     src = Source("device", "StreamLine Mini+ GC311G2")
     given = lambda cfg: (lambda c: c[c.index("-i") + 1])(ffmpeg_command(src, Path("/tmp/x"), cfg))
+    piped = ffmpeg_command(src, Path("/tmp/x"), {**DEFAULTS, "sound_pipe": "/tmp/s.pipe"})   # the agent's way: through macOS
+    assert [piped[k + 1] for k, a in enumerate(piped) if a == "-i"] == ["StreamLine Mini+ GC311G2:none", "/tmp/s.pipe"]
+    assert "1:a:0" in piped and "0:a:0?" not in piped
     assert given(dict(DEFAULTS)) == "StreamLine Mini+ GC311G2:StreamLine Mini+ GC311G2"
     assert given({**DEFAULTS, "audio_device": "none"}) == "StreamLine Mini+ GC311G2:none"
 
@@ -1207,6 +1210,61 @@ def test_card_job_looks_at_the_foul():
 
 
 TESTS += [test_red_card_banner, test_red_card_is_logged_once, test_red_card_with_the_sides_swapped, test_red_card_entered_by_hand_is_not_doubled, test_a_misread_banner_is_not_a_card, test_card_job_looks_at_the_foul]
+
+
+def fed(pieces, close_after=0.0):
+    """What ffmpeg would get from a Sound that recorded `pieces` [(seconds after the start, bytes)]."""
+    from collections import deque
+    from capture import sound
+    s = sound.Sound.__new__(sound.Sound)
+    s._fresh, s._pieces, s._have, s.closed, s.opened = threading.Condition(), deque(), 0, False, None
+    fifo, got = sound.make_fifo(tempfile.mkdtemp()), []
+    t = threading.Thread(target=s.feed, args=(fifo, 0.5), daemon=True)
+    t.start()
+    with open(fifo, "rb", buffering=0) as f:
+        r = threading.Thread(target=lambda: got.extend(iter(lambda: f.read(1 << 16), b"")), daemon=True)
+        r.start()
+        t0 = time.monotonic()
+        for at, piece in pieces:
+            time.sleep(max(0, t0 + at - time.monotonic()))
+            with s._fresh:
+                s._pieces.append((time.monotonic(), piece))
+                s._fresh.notify()
+        time.sleep(close_after)
+        s.closed = True
+        with s._fresh:
+            s._fresh.notify_all()
+        t.join(3)
+    r.join(1)
+    return b"".join(got)
+
+
+def test_sound_is_passed_on_complete():
+    from capture.sound import FRAME, RATE
+    piece = lambda n: bytes([n % 250 + 1]) * (RATE // 50 * FRAME)      # 20 ms
+    out = fed([(n / 50, piece(n)) for n in range(40)])
+    assert out == b"".join(piece(n) for n in range(40)), len(out)
+
+
+def test_missing_sound_never_holds_up_the_picture():
+    """The card's sound stops (unplugged, the game restarts): ffmpeg waits for it and the video would stand still, so
+    silence is sent in its place, and the sound is in step again when it comes back."""
+    from capture.sound import FRAME, RATE
+    piece = b"\x01" * (RATE // 50 * FRAME)
+    out = fed([(n / 50, piece) for n in range(10)] + [(1.2 + n / 50, piece) for n in range(10)], close_after=0.05)
+    seconds = len(out) / FRAME / RATE
+    assert 1.2 <= seconds <= 1.6 and out.count(b"\x01") >= 19 * len(piece), seconds
+
+
+def test_sound_drift_is_corrected():
+    """The card's clock and the Mac's differ a little: hours later the sound must still fit the picture."""
+    from capture.sound import FRAME, RATE
+    piece = b"\x01" * (RATE // 50 * FRAME)
+    out = fed([(n / 100, piece) for n in range(100)])                   # twice as much sound as time
+    assert len(out) / FRAME / RATE < 1.25, len(out) / FRAME / RATE
+
+
+TESTS += [test_sound_is_passed_on_complete, test_missing_sound_never_holds_up_the_picture, test_sound_drift_is_corrected]
 
 
 if __name__ == "__main__":
